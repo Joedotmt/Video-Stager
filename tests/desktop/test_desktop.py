@@ -172,8 +172,8 @@ class HeaderTests(QtTests):
         window.show()
         QTest.qWait(20)
         header = window.header
-        self.assertEqual(header.filename.text(), "")
-        self.assertNotIn("Video Compressor", window.windowTitle())
+        self.assertEqual(header.filename.text(), "Video Stager")
+        self.assertEqual(window.windowTitle(), "Video Stager")
         self.assertEqual(header.y(), 0)
         for widget in [window.menu_button, window.open_button, window.export_button]:
             self.assertTrue(header.isAncestorOf(widget))

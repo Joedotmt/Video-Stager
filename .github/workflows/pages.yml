@@ -3,7 +3,7 @@ on:
   push:
     branches: [main]
   pull_request:
-    paths: ['web/**', 'public/**', 'data/**', 'index.html', 'legacy.html', 'vite.config.js', 'package*.json', 'scripts/**', 'vendor/**', 'tests/web/**', '.github/workflows/pages.yml']
+    paths: ['web/**', 'public/**', 'data/**', 'index.html', 'legacy/index.html', 'vite.config.js', 'package*.json', 'scripts/**', 'vendor/**', 'tests/web/**', '.github/workflows/pages.yml']
   workflow_dispatch:
 permissions:
   contents: read

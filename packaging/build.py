@@ -25,6 +25,15 @@ def render_icon(path):
     from PySide6.QtGui import QImage, QPainter
     from PySide6.QtSvg import QSvgRenderer, QtSvg
 
+    if not ICON.is_file():
+        # Standalone packages require an icon even without custom artwork.
+        from PySide6.QtWidgets import QApplication, QStyle
+        app = QApplication(["packaging", "-platform", "offscreen"])
+        icon = app.style().standardIcon(QStyle.StandardPixmap.SP_MediaPlay)
+        if not icon.pixmap(256, 256).save(str(path)):
+            raise RuntimeError("Cannot save the fallback icon")
+        return
+
     image = QImage(256, 256, QImage.Format_ARGB32)
     image.fill(0)
     renderer = QSvgRenderer()
@@ -38,14 +47,13 @@ def render_icon(path):
 
 
 def freeze(ffmpeg, work):
-    name = "Video-Compressor-windows-x64" if WINDOWS else "VideoCompressor"
+    name = "Video-Stager-windows-x64" if WINDOWS else "VideoStager"
     dist = OUTPUT if WINDOWS else work / "dist"
     python_license = Path(sys.base_prefix if WINDOWS else sysconfig.get_path("stdlib")) / "LICENSE.txt"
     options = [
         "--name", name, "--windowed", "--noconfirm", "--noupx",
         "--paths", str(ROOT), "--specpath", str(work), "--workpath", str(work / "work"),
         "--distpath", str(dist), "--exclude-module", "imageio_ffmpeg",
-        "--add-data", f"{ICON}:data/icons",
         "--add-data", f"{ROOT / 'LICENSE'}:licenses",
         "--add-data", f"{ROOT / 'THIRD_PARTY.md'}:licenses",
         "--add-data", f"{ffmpeg / 'LICENSE.txt'}:licenses/ffmpeg",

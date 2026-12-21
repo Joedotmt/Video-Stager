@@ -17,7 +17,7 @@ def self_test():
         window = Window(Path(directory))
         window.show()
         app.processEvents()
-        if not window.editor.player.isAvailable() or window.windowIcon().isNull():
+        if not window.editor.player.isAvailable():
             return 1
         window.close()
         clip = str(Path(directory) / "test clip.mp4")

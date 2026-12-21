@@ -4,13 +4,11 @@ import tempfile
 import time
 
 from PySide6.QtCore import QMimeDatabase, QSize, QStandardPaths, Qt, QTimer, QUrl
-from PySide6.QtGui import QDesktopServices, QIcon, QPainter, QPixmap, QShortcut
-from PySide6.QtSvg import QSvgRenderer, QtSvg
+from PySide6.QtGui import QDesktopServices, QShortcut
 from PySide6.QtWidgets import (QApplication, QDialog, QFileDialog, QFrame, QLabel, QMenu,
                                QMessageBox, QPlainTextEdit, QProgressBar, QPushButton, QScrollArea,
                                QSizePolicy, QStackedWidget, QToolButton, QVBoxLayout, QWidget)
 
-from . import APP_ID
 from .devices import CODECS, RenderDevices
 from .editor import Editor
 from .encoder import BYTES_PER_MB, command, preview_command
@@ -22,26 +20,13 @@ from .settings import Settings, display_size
 from .shortcuts import Bindings, read_shortcuts
 from .widgets import button, flexible_label, row, transport_icon
 
-TITLE = "Video Compressor"
-ICON = Path(__file__).resolve().parents[1] / "data/icons" / f"{APP_ID}.svg"
+TITLE = "Video Stager"
 VIDEO_SUFFIXES = ".mp4 .mkv .webm .mov .avi .m4v .mts .m2ts .ts .wmv .mpg .mpeg .flv .ogv .mxf".split()
 VIDEO_FILTER = "Videos (" + " ".join("*" + ext for ext in VIDEO_SUFFIXES) + ");;All files (*)"
 
 
-def application_icon():
-    # The browser SVG uses a shadow filter unsupported by Qt's SVG renderer.
-    renderer = QSvgRenderer()
-    renderer.setOptions(QtSvg.Option.Tiny12FeaturesOnly)
-    renderer.load(str(ICON))
-    pixmap = QPixmap(256, 256)
-    pixmap.fill(Qt.transparent)
-    with QPainter(pixmap) as painter:
-        renderer.render(painter)
-    return QIcon(pixmap)
-
-
 class DropZone(QPushButton):
-    def __init__(self, choose, icon):
+    def __init__(self, choose):
         super().__init__(objectName="drop")
         self.clicked.connect(choose)
         self.setAccessibleName("Choose video")
@@ -51,9 +36,6 @@ class DropZone(QPushButton):
         layout = QVBoxLayout(self)
         layout.setAlignment(Qt.AlignCenter)
         layout.setSpacing(12)
-        logo = QLabel(alignment=Qt.AlignCenter)
-        logo.setPixmap(icon.pixmap(QSize(72, 72)))
-        layout.addWidget(logo)
         layout.addWidget(QLabel("Drop a video here", objectName="title", alignment=Qt.AlignCenter))
         layout.addWidget(QLabel("or click to choose a file", objectName="muted", alignment=Qt.AlignCenter))
         for label in self.findChildren(QLabel):
@@ -71,9 +53,6 @@ class DropOverlay(QFrame):
         card.setMinimumWidth(300)
         layout = QVBoxLayout(card)
         layout.setContentsMargins(30, 22, 30, 22)
-        logo = QLabel(alignment=Qt.AlignCenter)
-        logo.setPixmap(self.window().windowIcon().pixmap(QSize(64, 64)))
-        layout.addWidget(logo)
         layout.addWidget(QLabel("Release to open video", objectName="title", alignment=Qt.AlignCenter))
         self.filename = QLabel(alignment=Qt.AlignCenter, textFormat=Qt.PlainText)
         layout.addWidget(self.filename)
@@ -91,7 +70,7 @@ class DropOverlay(QFrame):
 class Window(FramedWindow):
     def __init__(self, config_dir=None):
         super().__init__()
-        self.setWindowIcon(application_icon())
+        self.setWindowTitle(TITLE)
         self.resize(1150, 795)
         self.setAcceptDrops(True)
         self.path = None
@@ -134,6 +113,7 @@ class Window(FramedWindow):
         self.cancel = button("Cancel", lambda: self.runner.cancel())
         self.cancel.hide()
         self.header = HeaderBar(self, self.open_button, self.menu_button, self.export_button, self.cancel)
+        self.header.filename.setText(TITLE)
         layout.addWidget(self.header)
         self.status = flexible_label()
         self.bar = QProgressBar()
@@ -165,7 +145,7 @@ class Window(FramedWindow):
         self.sidebar_toggle.toggled.connect(self.toggle_sidebar)
         self.sidebar_toggle.setChecked(True)
         empty = QWidget()
-        self.drop_zone = DropZone(self.choose, self.windowIcon())
+        self.drop_zone = DropZone(self.choose)
         QVBoxLayout(empty).addWidget(self.drop_zone, alignment=Qt.AlignCenter)
         self.pages.addWidget(empty)
         self.pages.addWidget(self.editor)
@@ -180,7 +160,12 @@ class Window(FramedWindow):
             shortcut = QShortcut(self)
             shortcut.activated.connect(callback)
             self.shortcuts[name] = shortcut
-        config_dir = config_dir or Path(QStandardPaths.writableLocation(QStandardPaths.AppConfigLocation))
+        if config_dir is None:
+            config_dir = Path(QStandardPaths.writableLocation(QStandardPaths.AppConfigLocation))
+            # Keep existing shortcuts and GPU preferences across the rename.
+            previous = config_dir.with_name("Video Compressor")
+            if not config_dir.exists() and previous.is_dir():
+                config_dir = previous
         self.shortcuts_path = config_dir / "shortcuts.txt"
         try:
             bindings = Bindings(read_shortcuts(self.shortcuts_path))
