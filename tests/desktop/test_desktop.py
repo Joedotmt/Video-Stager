@@ -17,9 +17,10 @@ from PySide6.QtGui import (QDesktopServices, QDragEnterEvent, QDragLeaveEvent,
                            QDropEvent, QPainter, QPixmap)
 from PySide6.QtMultimedia import QAudioBufferOutput, QAudioFormat, QMediaPlayer
 from PySide6.QtTest import QTest
-from PySide6.QtWidgets import (QApplication, QFileDialog, QLabel, QLineEdit, QPlainTextEdit,
-                               QPushButton, QTabBar)
+from PySide6.QtWidgets import (QApplication, QFileDialog, QLabel, QLineEdit, QMessageBox,
+                               QPlainTextEdit, QPushButton, QTabBar)
 
+from video_compressor import BRAND
 from video_compressor.__main__ import configure_file_picker
 from video_compressor.devices import Device, RenderDevices
 from video_compressor.encoder import command, ffmpeg
@@ -105,11 +106,64 @@ class TimelineTests(QtTests):
 
 
 class HeaderTests(QtTests):
+    @unittest.skipUnless((BRAND / "video-stager.svg").is_file(), "Build without app artwork")
+    def test_application_icon_and_drop_zone(self):
+        window = Window()
+        self.addCleanup(window.close)
+        self.assertFalse(window.windowIcon().pixmap(32, 32).isNull())
+        logo = window.drop_zone.findChild(QLabel, "appLogo")
+        self.assertFalse(logo.pixmap().isNull())
+
+    def test_window_without_brand_assets(self):
+        with tempfile.TemporaryDirectory() as directory, patch("video_compressor.window.BRAND", Path(directory)):
+            window = Window()
+            self.addCleanup(window.close)
+            self.assertIsNone(window.drop_zone.findChild(QLabel, "appLogo"))
+
+    def test_home_drag_keeps_the_drop_zone_above_the_highlight(self):
+        window = Window()
+        self.addCleanup(window.close)
+        window.show()
+        QTest.qWait(20)
+        zone = window.drop_zone
+        zone.setFocus()
+        QTest.mouseMove(zone, zone.rect().center())
+        self.app.processEvents()
+        root = window.centralWidget()
+        content = zone.rect().adjusted(10, 10, -10, -10)
+
+        def card_image():
+            return root.grab(content.translated(zone.mapTo(root, QPoint()))).toImage()
+
+        before = card_image()
+        mime = QMimeData()
+        mime.setUrls([QUrl.fromLocalFile(str(Path.cwd() / "clip.mp4"))])
+        event = QDragEnterEvent(QPointF(60, 80), Qt.CopyAction, mime, Qt.LeftButton, Qt.NoModifier)
+        self.app.sendEvent(window, event)
+        self.assertTrue(event.isAccepted())
+        self.assertTrue(window.drop_overlay.isVisible())
+        self.assertEqual(window.drop_overlay.geometry(), window.centralWidget().rect())
+        self.assertFalse(window.drop_overlay.children())
+        self.assertTrue(zone.isVisible())
+        self.assertEqual(card_image(), before)
+        edge = root.grab(zone.rect().translated(zone.mapTo(root, QPoint()))).toImage()
+        for x in range(edge.width() // 3, 2 * edge.width() // 3):
+            color = edge.pixelColor(x, 1)
+            self.assertEqual(color.red(), color.blue())
+        window.resize(1150, 765)
+        self.app.processEvents()
+        self.assertEqual(window.drop_overlay.geometry(), window.centralWidget().rect())
+        self.assertEqual(card_image(), before)
+        self.app.sendEvent(window, QDragLeaveEvent())
+        self.assertFalse(window.drop_overlay.isVisible())
+        self.assertTrue(window.drop_zone.isVisible())
+
     def test_empty_window_and_clickable_drop_zone(self):
         window = Window()
         self.addCleanup(window.close)
         window.show()
         QTest.qWait(20)
+        self.assertFalse(window.home_button.isVisible())
         self.assertFalse(window.sidebar_toggle.isVisible())
         self.assertFalse(window.header.output.text())
         self.assertFalse(window.header.outputinfo.text())
@@ -349,7 +403,9 @@ class DesktopTests(QtTests):
         self.assertTrue(enter(header, url))
         self.assertTrue(w.drop_overlay.isVisible())
         self.assertEqual(w.drop_overlay.geometry(), w.centralWidget().rect())
-        self.assertEqual(w.drop_overlay.filename.text(), self.silent.name)
+        self.assertFalse(w.drop_overlay.findChildren(QLabel))
+        self.assertTrue(w.drop_overlay.mask().isEmpty())
+        self.assertFalse(w.drop_zone.isVisible())
         self.app.sendEvent(w, QDragLeaveEvent())
         self.assertFalse(w.drop_overlay.isVisible())
         self.assertEqual(w.path, self.source)
@@ -364,6 +420,82 @@ class DesktopTests(QtTests):
         self.assertFalse(enter(header, url))
         self.wait(lambda: w.task is None)
         self.assertEqual(w.path, self.silent)
+
+    def test_home_unloads_video_and_allows_another_file(self):
+        w, e = self.w, self.e
+        self.assertTrue(w.home_button.isVisible())
+        self.assertTrue(w.header.isAncestorOf(w.home_button))
+        e.seek(15)
+        # Decode into a buffer so this test runs without a desktop audio server.
+        e.player.setAudioBufferOutput(QAudioBufferOutput(e.player))
+        e.player.play()
+        self.wait(e.player.isPlaying)
+        with patch.object(QMessageBox, "question") as confirm:
+            QTest.mouseClick(w.home_button, Qt.LeftButton)
+            confirm.assert_not_called()
+        self.assertTrue(w.drop_zone.isVisible())
+        self.assertFalse(w.home_button.isVisible())
+        self.assertFalse(w.export_button.isVisible())
+        self.assertFalse(w.sidebar_toggle.isVisible())
+        self.assertFalse(w.notification.isVisible())
+        self.assertEqual(w.header.filename.text(), "Video Stager")
+        self.assertFalse(w.header.filename.toolTip())
+        self.assertFalse(w.header.fileinfo.isVisible())
+        self.assertFalse(w.header.output.text())
+        self.assertFalse(w.header.outputinfo.text())
+        self.assertIsNone(w.path)
+        self.assertIsNone(e.source)
+        self.assertTrue(e.player.source().isEmpty())
+        self.assertFalse(e.player.isPlaying())
+        self.assertFalse(e.seek_timer.isActive())
+        self.assertFalse(e.canvas.frame.isValid())
+        self.assertFalse(e.timeline.audio_rows)
+        self.assertFalse(e.audio.tracks)
+        self.assertTrue(self.source.exists())
+        w.open_file(self.silent)
+        self.wait(lambda: not w.task and e.canvas.frame.isValid())
+        self.assertEqual(w.path, self.silent)
+        self.assertTrue(w.home_button.isVisible())
+        self.assertTrue(w.export_button.isEnabled())
+        self.assertFalse(e.cuts.ranges)
+
+    def test_home_protects_edits_and_releases_the_temporary_preview(self):
+        w, e = self.w, self.e
+        e.seek(15)
+        e.mark(True)
+        w.make_preview()
+        self.assertFalse(w.home_button.isEnabled())
+        w.go_home()
+        self.assertEqual(w.path, self.source)
+        self.wait(lambda: w.task is None and not e.loading)
+        preview = w.preview_path
+        with patch.object(QMessageBox, "question", return_value=QMessageBox.Cancel) as confirm:
+            w.home_button.click()
+            confirm.assert_called_once()
+        self.assertTrue(preview.exists())
+        self.assertTrue(e.isVisible())
+        self.assertEqual(e.cuts.kept(), [(15, 100)])
+        with patch.object(QMessageBox, "question", return_value=QMessageBox.Discard):
+            w.home_button.click()
+        self.assertTrue(w.drop_zone.isVisible())
+        self.assertFalse(preview.exists())
+        self.assertIsNone(w.preview_path)
+        self.assertEqual(e.proxy.text(), "Create preview")
+        self.assertTrue(self.source.exists())
+
+    def test_home_checks_active_field_and_recognizes_reverted_edits(self):
+        width = self.e.crop_fields[2]
+        width.setFocus()
+        width.selectAll()
+        QTest.keyClicks(width, "120")
+        with patch.object(QMessageBox, "question", return_value=QMessageBox.Cancel) as confirm:
+            self.w.home_button.click()
+            confirm.assert_called_once()
+            self.assertEqual(self.e.model.crop.w, 120)
+            self.e.reset_crop()
+            self.w.home_button.click()
+            confirm.assert_called_once()
+        self.assertTrue(self.w.drop_zone.isVisible())
 
     def test_live_scale_expressions_and_locked_ratio(self):
         e = self.e
@@ -1119,6 +1251,12 @@ class DesktopTests(QtTests):
         actual = decode(path, [])
         self.assertEqual(len(expected), len(actual))
         self.assertLess(sum(abs(x - y) for x, y in zip(expected, actual)) / len(actual), 12)
+        with patch.object(QMessageBox, "question") as confirm:
+            self.w.home_button.click()
+            confirm.assert_not_called()
+        self.assertTrue(self.w.drop_zone.isVisible())
+        self.assertFalse(self.w.reveal.isVisible())
+        self.assertTrue(path.is_file())
 
     def test_cancel_failure_and_source_protection(self):
         job = self.w.validate()

@@ -18,6 +18,7 @@ dist/
 *.spec.bak
 
 # Local editor and OS files
+*.[aA][iI]
 .DS_Store
 Thumbs.db
 .idea/

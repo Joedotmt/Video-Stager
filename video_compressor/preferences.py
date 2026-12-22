@@ -54,10 +54,6 @@ class Preferences(QDialog):
         self.reference.header().setSectionResizeMode(0, QHeaderView.Stretch)
         self.reference.header().setSectionResizeMode(1, QHeaderView.ResizeToContents)
         layout.addWidget(self.reference, 1)
-        self.help = QLabel("Alt+wheel zooms the timeline. Wheel pans it or zooms the preview. "
-                           "Middle-drag pans either view. Shift-drag scales proportionally. "
-                           "Time fields accept seconds or HH:MM:SS.mmm.", wordWrap=True, objectName="muted")
-        layout.addWidget(self.help)
         self.warning = QLabel(wordWrap=True)
         self.warning.setTextFormat(Qt.PlainText)
         self.warning.setStyleSheet("color:#ffab91")

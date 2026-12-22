@@ -14,36 +14,10 @@ import PyInstaller.__main__
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
-from video_compressor import APP_ID
+from video_compressor import APP_ID, BRAND
 
-ICON = ROOT / "data" / "icons" / f"{APP_ID}.svg"
 OUTPUT = ROOT / "build" / "releases"
 WINDOWS = sys.platform == "win32"
-
-
-def render_icon(path):
-    from PySide6.QtGui import QImage, QPainter
-    from PySide6.QtSvg import QSvgRenderer, QtSvg
-
-    if not ICON.is_file():
-        # Standalone packages require an icon even without custom artwork.
-        from PySide6.QtWidgets import QApplication, QStyle
-        app = QApplication(["packaging", "-platform", "offscreen"])
-        icon = app.style().standardIcon(QStyle.StandardPixmap.SP_MediaPlay)
-        if not icon.pixmap(256, 256).save(str(path)):
-            raise RuntimeError("Cannot save the fallback icon")
-        return
-
-    image = QImage(256, 256, QImage.Format_ARGB32)
-    image.fill(0)
-    renderer = QSvgRenderer()
-    renderer.setOptions(QtSvg.Option.Tiny12FeaturesOnly)
-    if not renderer.load(str(ICON)):
-        raise RuntimeError("Cannot load the app icon")
-    with QPainter(image) as painter:
-        renderer.render(painter)
-    if not image.save(str(path)):
-        raise RuntimeError("Cannot save the app icon")
 
 
 def freeze(ffmpeg, work):
@@ -58,15 +32,17 @@ def freeze(ffmpeg, work):
         "--add-data", f"{ROOT / 'THIRD_PARTY.md'}:licenses",
         "--add-data", f"{ffmpeg / 'LICENSE.txt'}:licenses/ffmpeg",
     ]
+    if (BRAND / "video-stager.svg").is_file():
+        options += ["--add-data", f"{BRAND / 'video-stager.svg'}:brand",
+                    "--add-data", f"{ROOT / 'LOGO-LICENSE.md'}:licenses"]
     if python_license.exists():
         options += ["--add-data", f"{python_license}:licenses/python"]
     for file in distribution("pyinstaller").files:
         if file.name == "COPYING.txt":
             options += ["--add-data", f"{file.locate()}:licenses/pyinstaller"]
     if WINDOWS:
-        icon = work / "video.png"
-        render_icon(icon)
-        options += ["--onefile", "--icon", str(icon)]
+        icon = BRAND / "video-stager.ico"
+        options += ["--onefile", "--icon", str(icon) if icon.is_file() else "NONE"]
         # PyInstaller resolves the adjacent FFmpeg DLLs and puts them at the root.
         for program in ("ffmpeg.exe", "ffprobe.exe"):
             options += ["--add-binary", f"{ffmpeg / 'bin' / program}:."]
@@ -100,9 +76,7 @@ def main():
         frozen = freeze(args.ffmpeg.resolve(), work)
         if not WINDOWS:
             from linux.packages import package
-            icon = work / f"{APP_ID}.png"
-            render_icon(icon)
-            package(frozen, work, OUTPUT, APP_ID, icon)
+            package(frozen, work, OUTPUT, APP_ID, BRAND)
 
 
 if __name__ == "__main__":

@@ -55,7 +55,7 @@ main { max-width: 558px; margin: auto; padding: 12px 16px; }
 h2 { font-size: 14px; font-weight: 600; margin: 0; }
 section, .advanced { margin-bottom: 14px; }
 #empty-state { display: grid; place-items: center; min-height: clamp(280px, 65dvh, 640px); margin: 0; padding: 24px 0; }
-#dropzone { display: grid; place-items: center; width: min(100%, 720px); min-height: clamp(210px, 42dvh, 420px); padding: 24px; border: 2px dashed var(--field-border); border-radius: 16px; background: var(--surface); color: var(--muted); text-align: center; font-size: 18px; font-weight: 400; }
+#dropzone { display: grid; place-items: center; align-content: center; gap: 12px; width: min(100%, 720px); min-height: clamp(210px, 42dvh, 420px); padding: 24px; border: 2px dashed var(--field-border); border-radius: 16px; background: var(--surface); color: var(--muted); text-align: center; font-size: 18px; font-weight: 400; }
 #dropzone:hover:not(:disabled), main.dragover #dropzone:not(:disabled) { border-color: var(--accent); color: var(--text); background: var(--selected); }
 #dropzone:disabled { opacity: 1; cursor: progress; }
 main.dragover:has(#empty-state:not([hidden])) { outline: none; }

@@ -59,7 +59,7 @@ def window_icon(action):
 
 
 class HeaderBar(QFrame):
-    def __init__(self, window, choose, menu, export, cancel):
+    def __init__(self, window, home, choose, menu, export, cancel):
         super().__init__(window, objectName="header")
         self.press = None
         self.drag_offset = None
@@ -104,7 +104,11 @@ class HeaderBar(QFrame):
         layout = QHBoxLayout(self)
         layout.setContentsMargins(10, 0, 8, 0)
         layout.setSpacing(12)
-        layout.addWidget(choose)
+        left = QHBoxLayout()
+        left.setSpacing(4)
+        left.addWidget(home)
+        left.addWidget(choose)
+        layout.addLayout(left)
         layout.addLayout(details, 1)
         layout.addLayout(output_details, 1)
         layout.addLayout(right)

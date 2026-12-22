@@ -1,4 +1,4 @@
-"""Common compact controls and the Archive Studio dark workspace palette."""
+"""Common compact controls and the dark workspace palette."""
 from PySide6.QtCore import QPointF, Qt
 from PySide6.QtGui import QColor, QIcon, QPainter, QPalette, QPen, QPixmap, QPolygonF
 from PySide6.QtSvg import QSvgRenderer
@@ -81,7 +81,6 @@ def flexible_label():
 
 
 def apply_theme(app: QApplication):
-    # Match Archive Studio's Adobe preset, including the 3px control corners and tab stripe.
     app.setStyle("Fusion")
     palette = QPalette()
     for role, color in [(QPalette.Window, "#1b1b1b"), (QPalette.Base, "#2c2c2c"),
@@ -98,10 +97,9 @@ def apply_theme(app: QApplication):
         QFrame#panel {border-radius:3px;}
         QFrame#strip {background:#222; border:1px solid #555; border-radius:4px;}
         QPushButton#drop {background:#222; border:2px dashed #555; border-radius:8px;}
-        QPushButton#drop:hover, QPushButton#drop:focus {border-color:#5681ff;}
+        QPushButton#drop:hover, QPushButton#drop:focus {border-color:#888;}
         QPushButton#drop:pressed {background:#292e3c;}
-        QFrame#dropOverlay {background:rgba(17, 24, 44, 175); border:3px solid #5681ff;}
-        QFrame#dropMessage {background:#222; border:1px solid #5681ff; border-radius:8px;}
+        QFrame#dropOverlay {background:rgba(86, 129, 255, 75); border:3px solid #5681ff;}
         QLabel#muted {color:#afafaf;}
         QLabel#title {font-size:18px; font-weight:600; color:#f2f2f2;}
         QLabel#heading {font-weight:600; color:#f2f2f2;}
@@ -130,7 +128,7 @@ def apply_theme(app: QApplication):
         QToolButton#sidebarToggle {background:#252525; border:none; border-left:1px solid #111; padding:0;}
         QToolButton#sidebarToggle:hover, QToolButton#sidebarToggle:focus {background:#404040;}
         QToolButton#sidebarToggle:pressed {background:#333;}
-        QPushButton#appMenu {padding:2px 6px;}
+        QPushButton#appMenu, QPushButton#home {padding:2px 6px;}
         QPushButton#appMenu::menu-indicator {image:none; width:0;}
         QFrame#trimBar {border-top:1px solid #111;}
         QFrame#trimBar QPushButton {padding:2px 6px;}

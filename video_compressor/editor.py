@@ -1,6 +1,6 @@
 """Trim and crop workspace, transport and keyboard commands."""
 from PySide6.QtCore import QEvent, QTimer, QUrl, Qt, Signal
-from PySide6.QtMultimedia import QMediaPlayer, QVideoSink
+from PySide6.QtMultimedia import QMediaPlayer, QVideoFrame, QVideoSink
 from PySide6.QtWidgets import (QApplication, QButtonGroup, QCheckBox, QComboBox, QFrame,
                                QHBoxLayout, QLabel, QLineEdit, QSizePolicy, QSlider, QVBoxLayout, QWidget)
 
@@ -230,6 +230,24 @@ class Editor(QWidget):
         self.loading = True
         self.player.setSource(QUrl.fromLocalFile(str(path)))
 
+    def stop_media(self):
+        self.seek_timer.stop()
+        self.loading = False
+        self.player.stop()
+        self.audio.clear()
+        self.player.setSource(QUrl())
+        self.timeline.clear_audio()
+
+    def unload(self):
+        self.source = None
+        self.stop_media()
+        self.timeline.source = self.timeline.path = None
+        self.timeline.cuts = self.cuts = None
+        self.canvas.model = self.model = None
+        self.canvas.frame = QVideoFrame()
+        self.canvas.space = False
+        self.timeline.drag = self.canvas.drag = None
+
     def media_status(self, status):
         if status == QMediaPlayer.LoadedMedia and self.loading:
             self.loading = False
@@ -240,6 +258,8 @@ class Editor(QWidget):
             self.set_head(self.source.frames)
 
     def preview_error(self, error, message):
+        if not self.source:
+            return
         self.canvas.message = "Playback unavailable. Use Create preview to make a compatible copy."
         self.canvas.update()
         self.notice.emit(message)
@@ -329,8 +349,10 @@ class Editor(QWidget):
         self.player.play()
 
     def frame_changed(self, video):
+        if not self.source:
+            return
         self.canvas.present(video)
-        if not self.source or not video.isValid() or not self.player.isPlaying():
+        if not video.isValid() or not self.player.isPlaying():
             return
         # Keep the mark shortcuts on the presented frame, including at high frame rates.
         seconds = video.startTime() / 1e6 if video.startTime() >= 0 else self.player.position() / 1000

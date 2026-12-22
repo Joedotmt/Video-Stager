@@ -26,6 +26,7 @@ def main():
         app.setDesktopFileName(APP_ID)
     apply_theme(app)
     window = Window()
+    app.setWindowIcon(window.windowIcon())
     window.showMaximized()
     if len(app.arguments()) > 1:
         window.open_file(Path(app.arguments()[1]))

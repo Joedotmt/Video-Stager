@@ -3,12 +3,13 @@ from pathlib import Path
 import tempfile
 import time
 
-from PySide6.QtCore import QMimeDatabase, QSize, QStandardPaths, Qt, QTimer, QUrl
-from PySide6.QtGui import QDesktopServices, QShortcut
+from PySide6.QtCore import QMimeDatabase, QPoint, QRectF, QSize, QStandardPaths, Qt, QTimer, QUrl
+from PySide6.QtGui import QDesktopServices, QIcon, QPainterPath, QRegion, QShortcut
 from PySide6.QtWidgets import (QApplication, QDialog, QFileDialog, QFrame, QLabel, QMenu,
                                QMessageBox, QPlainTextEdit, QProgressBar, QPushButton, QScrollArea,
                                QSizePolicy, QStackedWidget, QToolButton, QVBoxLayout, QWidget)
 
+from . import BRAND
 from .devices import CODECS, RenderDevices
 from .editor import Editor
 from .encoder import BYTES_PER_MB, command, preview_command
@@ -25,8 +26,15 @@ VIDEO_SUFFIXES = ".mp4 .mkv .webm .mov .avi .m4v .mts .m2ts .ts .wmv .mpg .mpeg 
 VIDEO_FILTER = "Videos (" + " ".join("*" + ext for ext in VIDEO_SUFFIXES) + ");;All files (*)"
 
 
+def add_logo(layout, icon, size):
+    if not icon.isNull():
+        logo = QLabel(objectName="appLogo", alignment=Qt.AlignCenter)
+        logo.setPixmap(icon.pixmap(QSize(size, size), logo.devicePixelRatioF()))
+        layout.addWidget(logo)
+
+
 class DropZone(QPushButton):
-    def __init__(self, choose):
+    def __init__(self, choose, icon):
         super().__init__(objectName="drop")
         self.clicked.connect(choose)
         self.setAccessibleName("Choose video")
@@ -36,6 +44,7 @@ class DropZone(QPushButton):
         layout = QVBoxLayout(self)
         layout.setAlignment(Qt.AlignCenter)
         layout.setSpacing(12)
+        add_logo(layout, icon, 72)
         layout.addWidget(QLabel("Drop a video here", objectName="title", alignment=Qt.AlignCenter))
         layout.addWidget(QLabel("or click to choose a file", objectName="muted", alignment=Qt.AlignCenter))
         for label in self.findChildren(QLabel):
@@ -45,35 +54,17 @@ class DropZone(QPushButton):
         return QSize(550, 265)
 
 
-class DropOverlay(QFrame):
-    def __init__(self, parent):
-        super().__init__(parent, objectName="dropOverlay")
-        self.setAttribute(Qt.WA_TransparentForMouseEvents)
-        card = QFrame(objectName="dropMessage")
-        card.setMinimumWidth(300)
-        layout = QVBoxLayout(card)
-        layout.setContentsMargins(30, 22, 30, 22)
-        layout.addWidget(QLabel("Release to open video", objectName="title", alignment=Qt.AlignCenter))
-        self.filename = QLabel(alignment=Qt.AlignCenter, textFormat=Qt.PlainText)
-        layout.addWidget(self.filename)
-        QVBoxLayout(self).addWidget(card, alignment=Qt.AlignCenter)
-        self.hide()
-
-    def show_file(self, path):
-        self.setGeometry(self.parentWidget().rect())
-        width = min(520, self.width() - 100)
-        self.filename.setText(self.filename.fontMetrics().elidedText(path.name, Qt.ElideMiddle, width))
-        self.raise_()
-        self.show()
-
-
 class Window(FramedWindow):
     def __init__(self, config_dir=None):
         super().__init__()
         self.setWindowTitle(TITLE)
+        logo = BRAND / "video-stager.svg"
+        if logo.is_file():
+            self.setWindowIcon(QIcon(str(logo)))
         self.resize(1150, 795)
         self.setAcceptDrops(True)
         self.path = None
+        self.saved_edits = None
         self.output_path = None
         self.task = None
         self.closing = False
@@ -94,7 +85,9 @@ class Window(FramedWindow):
         root = QWidget()
         root.setCursor(Qt.ArrowCursor)
         self.setCentralWidget(root)
-        self.drop_overlay = DropOverlay(root)
+        self.drop_overlay = QFrame(root, objectName="dropOverlay")
+        self.drop_overlay.setAttribute(Qt.WA_TransparentForMouseEvents)
+        self.drop_overlay.hide()
         layout = QVBoxLayout(root)
         layout.setContentsMargins(0, 0, 0, 0)
         layout.setSpacing(0)
@@ -106,13 +99,18 @@ class Window(FramedWindow):
         menu.addAction("Processing Details", self.log_dialog.show)
         menu.addAction("Settings", self.show_settings)
         self.menu_button.setMenu(menu)
+        self.home_button = button("", self.go_home, "Return to Home")
+        self.home_button.setObjectName("home")
+        self.home_button.setAccessibleName("Home")
+        self.home_button.setIcon(transport_icon("M12 2 1 11h3v10h6v-7h4v7h6V11h3z"))
         self.open_button = button("Choose Video…", self.choose, binding="open")
         self.export_button = button("Export…", self.export, binding="export")
         self.export_button.setObjectName("primary")
         self.export_button.setEnabled(False)
         self.cancel = button("Cancel", lambda: self.runner.cancel())
         self.cancel.hide()
-        self.header = HeaderBar(self, self.open_button, self.menu_button, self.export_button, self.cancel)
+        self.header = HeaderBar(self, self.home_button, self.open_button, self.menu_button,
+                                self.export_button, self.cancel)
         self.header.filename.setText(TITLE)
         layout.addWidget(self.header)
         self.status = flexible_label()
@@ -144,10 +142,10 @@ class Window(FramedWindow):
         self.editor.preview_row.addWidget(self.sidebar)
         self.sidebar_toggle.toggled.connect(self.toggle_sidebar)
         self.sidebar_toggle.setChecked(True)
-        empty = QWidget()
-        self.drop_zone = DropZone(self.choose)
-        QVBoxLayout(empty).addWidget(self.drop_zone, alignment=Qt.AlignCenter)
-        self.pages.addWidget(empty)
+        self.home_page = QWidget()
+        self.drop_zone = DropZone(self.choose, self.windowIcon())
+        QVBoxLayout(self.home_page).addWidget(self.drop_zone, alignment=Qt.AlignCenter)
+        self.pages.addWidget(self.home_page)
         self.pages.addWidget(self.editor)
         layout.addWidget(self.pages, 1)
         self.busy(None)
@@ -239,6 +237,40 @@ class Window(FramedWindow):
             if name:
                 self.open_file(Path(name))
 
+    def go_home(self):
+        if not self.path or self.task:
+            return
+        # Commit an active numeric field before checking for unexported changes.
+        focus = self.editor.focusWidget()
+        if focus and focus.hasFocus():
+            focus.clearFocus()
+        if self.editor.errors or self.settings.edit_state() != self.saved_edits:
+            playing = self.editor.player.isPlaying()
+            self.editor.player.pause()
+            answer = QMessageBox.question(self, "Return to Home",
+                                          "Discard unexported changes and return to Home?",
+                                          QMessageBox.Discard | QMessageBox.Cancel, QMessageBox.Cancel)
+            if answer != QMessageBox.Discard:
+                if playing:
+                    self.editor.player.play()
+                return
+        self.timer.stop()
+        self.pages.setCurrentWidget(self.home_page)
+        self.editor.unload()
+        self.clear_preview()
+        self.path = self.pending = self.output_path = self.saved_edits = None
+        self.setWindowTitle(TITLE)
+        self.header.filename.setText(TITLE)
+        self.header.filename.setToolTip("")
+        self.header.fileinfo.hide()
+        for label in (self.header.fileinfo, self.header.output, self.header.outputinfo):
+            label.clear()
+            label.setToolTip("")
+        self.message("")
+        self.busy(None)
+        self.export_button.setEnabled(False)
+        self.drop_zone.setFocus()
+
     def dropped_video(self, event):
         if self.task or not event.possibleActions() & Qt.CopyAction:
             return None
@@ -250,12 +282,36 @@ class Window(FramedWindow):
                     return path
         return None
 
+    def show_drop_highlight(self, active):
+        if active:
+            self.fit_drop_highlight()
+            self.drop_overlay.raise_()
+        self.drop_overlay.setVisible(active)
+
+    def fit_drop_highlight(self):
+        self.drop_overlay.setGeometry(self.centralWidget().rect())
+        radius = self.RADIUS if self.contentsMargins().left() else 0
+        self.drop_overlay.setStyleSheet(f"border-radius: {radius}px;")
+        if self.pages.currentWidget() is self.home_page:
+            # Keep the existing Home card at full contrast above the tint.
+            origin = self.drop_zone.mapTo(self.centralWidget(), QPoint())
+            card = QPainterPath()
+            card.addRoundedRect(QRectF(self.drop_zone.rect().translated(origin)), 8, 8)
+            cutout = QRegion(card.toFillPolygon().toPolygon())
+            self.drop_overlay.setMask(QRegion(self.drop_overlay.rect()) - cutout)
+        else:
+            self.drop_overlay.clearMask()
+
+    def resizeEvent(self, event):
+        super().resizeEvent(event)
+        if self.drop_overlay.isVisible():
+            self.fit_drop_highlight()
+
     def dragEnterEvent(self, event):
-        path = self.dropped_video(event)
-        if not path:
+        if not self.dropped_video(event):
             event.ignore()
             return
-        self.drop_overlay.show_file(path)
+        self.show_drop_highlight(True)
         self.dragMoveEvent(event)
 
     def dragMoveEvent(self, event):
@@ -266,11 +322,11 @@ class Window(FramedWindow):
             event.ignore()
 
     def dragLeaveEvent(self, event):
-        self.drop_overlay.hide()
+        self.show_drop_highlight(False)
         event.accept()
 
     def dropEvent(self, event):
-        self.drop_overlay.hide()
+        self.show_drop_highlight(False)
         path = self.dropped_video(event)
         if path:
             event.setDropAction(Qt.CopyAction)
@@ -283,6 +339,8 @@ class Window(FramedWindow):
         self.task = task
         self.pages.setEnabled(not task)
         self.open_button.setEnabled(not task)
+        self.home_button.setVisible(self.path is not None)
+        self.home_button.setEnabled(not task)
         self.sidebar_toggle.setVisible(self.path is not None)
         self.sidebar_toggle.setEnabled(not task)
         self.export_button.setVisible(self.path is not None and not task)
@@ -291,7 +349,7 @@ class Window(FramedWindow):
         self.bar.setVisible(bool(task))
         self.dismiss.setVisible(not task)
         if task:
-            self.drop_overlay.hide()
+            self.show_drop_highlight(False)
             self.timer.stop()
             self.editor.player.pause()
             self.editor.seek_timer.stop()
@@ -350,6 +408,16 @@ class Window(FramedWindow):
         self.editor.proxy.setText("Show original" if enabled else "Use preview")
         self.editor.proxy.setToolTip("Switch preview quality. Export always uses the source.")
 
+    def clear_preview(self):
+        if self.preview_path:
+            try:
+                self.preview_path.unlink(missing_ok=True)
+            except OSError as exc:
+                self.logs.appendPlainText(str(exc))
+            self.preview_path = None
+            self.editor.proxy.setText("Create preview")
+            self.editor.proxy.setToolTip("Create a temporary copy with frequent keyframes.")
+
     def render(self, path, args, duration, preview=False):
         self.busy("Creating preview" if preview else "Exporting")
         try:
@@ -375,14 +443,7 @@ class Window(FramedWindow):
         if not error and task == "Reading video":
             self.path = self.pending
             self.editor.load(self.path, result)
-            if self.preview_path:
-                try:
-                    self.preview_path.unlink(missing_ok=True)
-                except OSError as exc:
-                    self.logs.appendPlainText(str(exc))
-                self.preview_path = None
-                self.editor.proxy.setText("Create preview")
-                self.editor.proxy.setToolTip("Create a temporary copy with frequent keyframes.")
+            self.clear_preview()
             self.settings.load()
             self.setWindowTitle(self.path.name)
             self.header.filename.setText(self.path.name)
@@ -390,6 +451,8 @@ class Window(FramedWindow):
             self.header.fileinfo.set_details((result.width, result.height), result.fps,
                                              timecode(result.duration), display_size(result.size_mb))
             self.header.fileinfo.show()
+        if not error and task in ("Reading video", "Exporting"):
+            self.saved_edits = self.settings.edit_state()
         self.busy(None)
         if self.path:
             self.pages.setCurrentWidget(self.editor)
@@ -419,10 +482,7 @@ class Window(FramedWindow):
                 self.closing = True
                 self.runner.cancel()
             return
-        self.editor.timeline.clear_audio()
-        self.editor.player.stop()
-        self.editor.audio.clear()
-        self.editor.player.setSource(QUrl())
+        self.editor.stop_media()
         self.previews.cleanup()
         super().closeEvent(event)
 

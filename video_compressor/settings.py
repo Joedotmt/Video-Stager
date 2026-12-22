@@ -192,6 +192,14 @@ class Settings(QWidget):
         self.speed.setText("1")
         self.reset_fps()
 
+    def edit_state(self):
+        """Track edits independently of playback, selection and automatic size estimates."""
+        editor = self.editor
+        return (editor.model.crop, editor.model.size, tuple(editor.cuts.marks()), editor.cuts.remove,
+                editor.timeline.selected_audio, self.audio_kbps.text(), self.fps.text(), self.speed.text(),
+                None if self.auto_target.isChecked() else self.target.text(),
+                self.codec.currentData(), self.preset.currentData(), self.tune.currentData())
+
     def validate(self):
         editor = self.editor
         self.bitrate.setText("—")

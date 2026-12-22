@@ -17,25 +17,38 @@ def system_libraries(directory, names):
     return []
 
 
-def stage(prefix, frozen, app_id, icon):
+def stage(prefix, frozen, app_id, brand):
     executable = prefix / "bin" / "video-stager"
     desktop = prefix / "share" / "applications" / f"{app_id}.desktop"
-    logo = prefix / "share" / "icons" / "hicolor" / "256x256" / "apps" / icon.name
+    icons = prefix / "share" / "icons" / "hicolor"
+    logo = icons / "256x256" / "apps" / f"{app_id}.png"
     for path in (executable, desktop, logo):
         path.parent.mkdir(parents=True, exist_ok=True)
     shutil.copytree(frozen, prefix / "lib" / frozen.name, symlinks=True, ignore=system_libraries)
     executable.symlink_to(f"../lib/{frozen.name}/{frozen.name}")
     shutil.copyfile(Path(__file__).with_name("video-stager.desktop"), desktop)
-    shutil.copyfile(icon, logo)
+    svg = brand / "video-stager.svg"
+    if svg.is_file():
+        scalable = icons / "scalable" / "apps" / f"{app_id}.svg"
+        scalable.parent.mkdir(parents=True, exist_ok=True)
+        shutil.copyfile(svg, scalable)
+        shutil.copyfile(brand / "png" / "video-stager-256.png", logo)
+    else:
+        # AppImage needs an icon even for a build without the proprietary artwork.
+        from PySide6.QtWidgets import QApplication, QStyle
+        app = QApplication(["packaging", "-platform", "offscreen"])
+        icon = app.style().standardIcon(QStyle.StandardPixmap.SP_MediaPlay)
+        if not icon.pixmap(256, 256).save(str(logo)):
+            raise RuntimeError("Cannot save the fallback icon")
     subprocess.run([executable, "--self-test"], check=True)
     return executable, desktop, logo
 
 
-def package(frozen, work, output, app_id, icon):
+def package(frozen, work, output, app_id, brand):
     staging = Path(tempfile.mkdtemp(dir=work))
     appdir = staging / "AppDir"
     prefix = appdir / "usr"
-    executable, desktop, logo = stage(prefix, frozen, app_id, icon)
+    executable, desktop, logo = stage(prefix, frozen, app_id, brand)
     for name, target in (("AppRun", executable), (desktop.name, desktop), (logo.name, logo)):
         (appdir / name).symlink_to(target.relative_to(appdir))
 
