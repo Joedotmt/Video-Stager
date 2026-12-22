@@ -70,13 +70,15 @@ jobs:
       - name: Prepare Qt libraries and AppImage tools
         if: runner.os == 'Linux'
         run: |
-          # Qt links to EGL even when the tests run offscreen.
-          mkdir -p "$RUNNER_TEMP/qt-deps/lists/partial"
+          # Qt Multimedia links to video and audio libraries even for offscreen tests.
+          mkdir -p "$RUNNER_TEMP/qt-deps"/{lists,archives}/partial
           cd "$RUNNER_TEMP/qt-deps"
           apt-get -o Dir::State::lists="$PWD/lists" update
-          apt-get -o Dir::State::lists="$PWD/lists" download \
-            libegl1 libglvnd0 libgl1 libglx0 libopengl0 libxkbcommon0 libpulse0 squashfs-tools
-          for package in *.deb; do dpkg-deb -x "$package" root; done
+          apt-get -o Debug::NoLocking=true -o Dir::State::lists="$PWD/lists" -o Dir::Cache::archives="$PWD/archives" \
+            --download-only --no-install-recommends -y install squashfs-tools \
+            libegl1 libgl1 libopengl0 libxkbcommon0 libpulse0 libva-drm2 libxrandr2
+          shopt -s nullglob
+          for package in archives/*.deb; do dpkg-deb -x "$package" root; done
           libs="$PWD/root/usr/lib/x86_64-linux-gnu"
           echo "LD_LIBRARY_PATH=$libs:$libs/pulseaudio:${LD_LIBRARY_PATH}" >> "$GITHUB_ENV"
           echo "$PWD/root/usr/bin" >> "$GITHUB_PATH"
