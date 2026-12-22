@@ -212,6 +212,8 @@ class HeaderTests(QtTests):
             QTest.mouseRelease(window.header, Qt.LeftButton)
             self.assertEqual(window.pos(), origin + QPoint(30, 15))
         with patch.object(handle, "startSystemResize", return_value=False):
+            # The layout minimum depends on the platform's fonts and style.
+            window.resize(window.width() + 40, window.height() + 30)
             size = window.size()
             start = QPoint(size.width() - 4, size.height() - 4)
             QTest.mousePress(window, Qt.LeftButton, pos=start)
@@ -1234,7 +1236,9 @@ class DesktopTests(QtTests):
         path = self.folder / "edited file.mp4"
         self.dialog(path)
         self.wait(lambda: not self.w.task)
-        self.assertEqual(self.w.output_path, path, self.w.logs.toPlainText())
+        # Windows file dialogs can expand an 8.3 temporary directory name.
+        self.assertIsNotNone(self.w.output_path, self.w.logs.toPlainText())
+        self.assertTrue(path.samefile(self.w.output_path), self.w.logs.toPlainText())
         video, audio = probe(path)
         self.assertEqual((video["codec_name"], video["width"], video["height"]), ("h264", 96, 64))
         self.assertEqual(video["sample_aspect_ratio"], "1:1")
@@ -1287,16 +1291,16 @@ class DesktopTests(QtTests):
         self.assertEqual(self.e.cuts.kept(), [(25, 100)])
         self.assertEqual(self.w.path, self.source)
         proxy = self.w.preview_path
-        self.assertEqual(self.e.player.source().toLocalFile(), str(proxy))
+        self.assertTrue(proxy.samefile(self.e.player.source().toLocalFile()))
         self.assertIs(self.e.timeline.audio_rows[0].waveform, waveform)
         self.e.proxy.click()
         self.wait(lambda: not self.e.loading)
-        self.assertEqual(self.e.player.source().toLocalFile(), str(self.source))
+        self.assertTrue(self.source.samefile(self.e.player.source().toLocalFile()))
         self.assertEqual(self.e.timeline.playhead, 25)
         self.assertFalse(self.w.notification.isVisible())
         self.e.proxy.click()
         self.wait(lambda: not self.e.loading)
-        self.assertEqual(self.e.player.source().toLocalFile(), str(proxy))
+        self.assertTrue(proxy.samefile(self.e.player.source().toLocalFile()))
         self.assertFalse(self.w.notification.isVisible())
         self.w.open_file(self.silent)
         self.wait(lambda: self.w.task is None and not self.e.loading)
