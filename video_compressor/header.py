@@ -2,7 +2,7 @@
 from PySide6.QtCore import QEvent, QPointF, QRectF, Qt
 from PySide6.QtGui import QColor, QIcon, QPainter, QPen, QPixmap, QRegion
 from PySide6.QtWidgets import (QApplication, QFrame, QHBoxLayout, QLabel,
-                               QMainWindow, QSizePolicy, QVBoxLayout, QWidget)
+                               QMainWindow, QPushButton, QSizePolicy, QVBoxLayout, QWidget)
 
 from .widgets import button
 
@@ -87,6 +87,9 @@ class HeaderBar(QFrame):
         right.setSpacing(4)
         right.addWidget(export)
         right.addWidget(cancel)
+        self.update_button = QPushButton("Update…")
+        self.update_button.hide()
+        right.addWidget(self.update_button)
         right.addSpacing(4)
         right.addWidget(menu)
         self.divider = QFrame(objectName="divider")

@@ -5,7 +5,9 @@ from fractions import Fraction
 import math
 import operator
 import os
+from pathlib import Path
 import re
+import sys
 
 from .model import AudioTrack, Source, nearest
 
@@ -288,9 +290,22 @@ def preview_command(path):
             "-c:a", "aac", "-b:a", "96k"]
 
 
+def bundled_tool(name):
+    # Resolve relative to the running build. A restarted AppImage gets a new
+    # mount point, so these paths must not be inherited through the environment.
+    program = name + (".exe" if os.name == "nt" else "")
+    return str(Path(__file__).resolve().parents[1] / "tools" / "bin" / program)
+
+
+def ffprobe():
+    return os.environ.get("FFPROBE") or (bundled_tool("ffprobe") if getattr(sys, "frozen", False) else "ffprobe")
+
+
 def ffmpeg():
     # Distribution FFmpeg builds sometimes omit x264/H.265. Prefer the wheel's binary.
     if os.environ.get("FFMPEG"):
         return os.environ["FFMPEG"]
+    if getattr(sys, "frozen", False):
+        return bundled_tool("ffmpeg")
     from imageio_ffmpeg import get_ffmpeg_exe
     return get_ffmpeg_exe()

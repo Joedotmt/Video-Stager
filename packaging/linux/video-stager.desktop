@@ -1,8 +1,0 @@
-[Desktop Entry]
-Type=Application
-Name=Video Stager
-Exec=video-stager %f
-Icon=mt.joe.VideoStager
-Terminal=false
-Categories=AudioVideo;Video;
-MimeType=video/mp4;video/webm;video/x-matroska;video/quicktime;video/x-msvideo;

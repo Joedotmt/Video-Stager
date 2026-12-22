@@ -4,7 +4,7 @@ import sys
 
 from PySide6.QtWidgets import QApplication
 
-from . import APP_ID
+from . import APP_ID, PACKAGE_ID
 from .widgets import apply_theme
 from .window import Window, TITLE
 
@@ -18,14 +18,19 @@ def configure_file_picker():
             os.environ["QT_QPA_PLATFORMTHEME"] = "xdgdesktopportal"
 
 
-def main():
+def main(*, packaged=False):
     configure_file_picker()
     app = QApplication(sys.argv)
     app.setApplicationName(TITLE)
     if sys.platform.startswith("linux"):
-        app.setDesktopFileName(APP_ID)
+        # Velopack names the AppImage's desktop entry after the package ID.
+        app.setDesktopFileName(PACKAGE_ID if packaged else APP_ID)
     apply_theme(app)
     window = Window()
+    if packaged:
+        from .updates import installed_updater
+
+        window.updates = installed_updater(window)
     app.setWindowIcon(window.windowIcon())
     window.showMaximized()
     if len(app.arguments()) > 1:

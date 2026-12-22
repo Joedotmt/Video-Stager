@@ -68,6 +68,7 @@ class Window(FramedWindow):
         self.output_path = None
         self.task = None
         self.closing = False
+        self.updates = None
         self.preview_path = None
         self.previews = tempfile.TemporaryDirectory(prefix="video-preview-", ignore_cleanup_errors=True)
         self.runner = MediaProcess(self)
@@ -237,14 +238,19 @@ class Window(FramedWindow):
             if name:
                 self.open_file(Path(name))
 
-    def go_home(self):
-        if not self.path or self.task:
-            return
+    def has_unexported_changes(self):
+        if not self.path:
+            return False
         # Commit an active numeric field before checking for unexported changes.
         focus = self.editor.focusWidget()
         if focus and focus.hasFocus():
             focus.clearFocus()
-        if self.editor.errors or self.settings.edit_state() != self.saved_edits:
+        return bool(self.editor.errors) or self.settings.edit_state() != self.saved_edits
+
+    def go_home(self):
+        if not self.path or self.task:
+            return
+        if self.has_unexported_changes():
             playing = self.editor.player.isPlaying()
             self.editor.player.pause()
             answer = QMessageBox.question(self, "Return to Home",
@@ -481,6 +487,9 @@ class Window(FramedWindow):
             if QMessageBox.question(self, TITLE, "Cancel processing and close the app?") == QMessageBox.Yes:
                 self.closing = True
                 self.runner.cancel()
+            return
+        if self.updates and not self.updates.prepare_exit():
+            event.ignore()
             return
         self.editor.stop_media()
         self.previews.cleanup()

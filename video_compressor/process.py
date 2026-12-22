@@ -1,12 +1,11 @@
 """Run native tools asynchronously, keeping the previous destination until success."""
 import json
-import os
 from pathlib import Path
 import tempfile
 
 from PySide6.QtCore import QObject, QProcess, QProcessEnvironment, QTimer, Signal
 
-from .encoder import ffmpeg, metadata
+from .encoder import ffmpeg, ffprobe, metadata
 
 
 class MediaProcess(QObject):
@@ -42,7 +41,7 @@ class MediaProcess(QObject):
         self.source = path
         self.temp = None
         self.timeout.start(30000)
-        self._start(os.environ.get("FFPROBE", "ffprobe"), [
+        self._start(ffprobe(), [
             "-v", "error", "-show_format", "-show_streams", "-of", "json", str(path)])
 
     def render(self, path, destination, args, duration, environment=None):

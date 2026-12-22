@@ -3,7 +3,8 @@
 ## Desktop packages
 
 The standalone builds use [Python](https://www.python.org/), [PySide6 and Qt](https://code.qt.io/cgit/pyside/pyside-setup.git/),
-and the [PyInstaller bootloader](https://github.com/pyinstaller/pyinstaller).
+the [PyInstaller bootloader](https://github.com/pyinstaller/pyinstaller),
+and [Velopack 1.2.161](https://github.com/velopack/velopack/tree/1.2.161).
 Qt Multimedia uses its own FFmpeg libraries for playback.
 The bundled FFmpeg and FFprobe command-line tools come from the shared GPL builds
 of [FFmpeg-Builds](https://github.com/FFmpeg-Builds/FFmpeg-Builds).

@@ -6,13 +6,20 @@ import sys
 import tempfile
 
 
-def self_test():
+def self_test(packaged):
     """Check Qt, video playback support and the bundled tools without a display."""
     os.environ["QT_QPA_PLATFORM"] = "offscreen"
     from PySide6.QtWidgets import QApplication
+    from video_compressor.encoder import bundled_tool
     from video_compressor.window import Window
 
     app = QApplication([])
+    if packaged:
+        # Check the on-disk manifest and updater without contacting GitHub.
+        from video_compressor.updates import installed_manager
+
+        if not installed_manager().get_current_version():
+            return 4
     with tempfile.TemporaryDirectory() as directory:
         window = Window(Path(directory))
         window.show()
@@ -22,9 +29,9 @@ def self_test():
         window.close()
         clip = str(Path(directory) / "test clip.mp4")
         for args in (
-            [os.environ["FFMPEG"], "-v", "error", "-f", "lavfi", "-i", "testsrc2=s=64x64",
+            [bundled_tool("ffmpeg"), "-v", "error", "-f", "lavfi", "-i", "testsrc2=s=64x64",
              "-frames:v", "3", "-c:v", "libx264", clip],
-            [os.environ["FFPROBE"], "-v", "error", "-show_entries", "stream=codec_name", clip],
+            [bundled_tool("ffprobe"), "-v", "error", "-show_entries", "stream=codec_name", clip],
         ):
             result = subprocess.run(args, stdin=subprocess.DEVNULL, capture_output=True, timeout=30)
             if result.returncode:
@@ -35,11 +42,21 @@ def self_test():
 
 
 if __name__ == "__main__":
-    base = Path(__file__).resolve().parent
-    tools = base if os.name == "nt" else base / "tools" / "bin"
-    for name in ("ffmpeg", "ffprobe"):
-        os.environ.setdefault(name.upper(), str(tools / (name + (".exe" if os.name == "nt" else ""))))
+    packaged = getattr(sys, "frozen", False) and (
+        (sys.platform == "win32" and Path(sys.executable).with_name("sq.version").is_file())
+        or (sys.platform == "linux" and bool(os.environ.get("APPIMAGE")))
+    )
+    if sys.argv[1:] == ["--download-update"]:
+        from video_compressor.updates import download_update
+
+        sys.exit(download_update() if packaged else 1)
+    if packaged and sys.argv[1:] != ["--self-test"]:
+        # Run the installer hooks before Qt. Applying updates always requires consent.
+        import velopack
+
+        velopack.App().set_auto_apply_on_startup(False).run()
+
     if sys.argv[1:] == ["--self-test"]:
-        sys.exit(self_test())
+        sys.exit(self_test(packaged))
     from video_compressor.__main__ import main
-    sys.exit(main())
+    sys.exit(main(packaged=packaged))

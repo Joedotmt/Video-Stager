@@ -1,0 +1,148 @@
+name: Desktop release
+on:
+  workflow_dispatch:
+    inputs:
+      version:
+        description: Version without a leading v (for example 3.1.0)
+        required: true
+        type: string
+      publish:
+        description: Publish Windows and Linux together
+        type: boolean
+        default: false
+  push:
+    branches: [main]
+    tags: ['v*.*.*']
+  pull_request:
+    paths: ['video_compressor/**', 'packaging/**', 'brand/**', 'tests/desktop/**', 'requirements.txt', '.github/workflows/desktop.yml']
+
+permissions:
+  contents: read
+
+env:
+  VPK_VERSION: '1.2.161'
+  QT_QPA_PLATFORM: offscreen
+
+jobs:
+  build:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: ubuntu-24.04
+            channel: linux
+            archive: linux64-gpl-shared-9.1.tar.xz
+            checksum: 85073619134aceab23f39b27e60fc7fed27a59e15b40ad12555b172bf4b595a5
+          - os: windows-latest
+            channel: win
+            archive: win64-gpl-shared-9.1.zip
+            checksum: 65b78c3dd8e2885e1ac98f8ff39ae04fde4d88e9373fe30f24b87a4644ff3df4
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 40
+    outputs:
+      version: ${{ steps.version.outputs.number }}
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - name: Select a stable version or a local test build
+        id: version
+        env:
+          REQUESTED: ${{ inputs.version }}
+        run: |
+          version=0.0.1
+          if [[ "$GITHUB_EVENT_NAME" == workflow_dispatch ]]; then
+            version="$REQUESTED"
+          elif [[ "$GITHUB_REF" == refs/tags/* ]]; then
+            version="${GITHUB_REF_NAME#v}"
+          fi
+          [[ "$version" =~ ^(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$ ]] || exit 1
+          echo "number=$version" >> "$GITHUB_OUTPUT"
+      - uses: actions/checkout@v6
+      - uses: actions/setup-python@v6
+        with:
+          python-version: '3.12'
+          cache: pip
+      - uses: actions/setup-dotnet@v5
+        with:
+          dotnet-version: '8.0.x'
+      - name: Prepare Linux packaging tools
+        if: runner.os == 'Linux'
+        run: |
+          if ! command -v mksquashfs; then
+            cd "$RUNNER_TEMP"
+            mkdir -p lists/partial
+            apt-get -o Dir::State::lists="$PWD/lists" update
+            apt-get -o Dir::State::lists="$PWD/lists" download squashfs-tools
+            dpkg-deb -x squashfs-tools*.deb squashfs
+            echo "$RUNNER_TEMP/squashfs/usr/bin" >> "$GITHUB_PATH"
+          fi
+      - name: Install build dependencies
+        run: |
+          python -m pip install -r requirements.txt pyinstaller==6.22.3 "velopack==$VPK_VERSION"
+          dotnet tool install --global vpk --version "$VPK_VERSION"
+      - name: Verify and extract FFmpeg and FFprobe
+        env:
+          ARCHIVE: ffmpeg-n9.1-7-gb19b76de55-${{ matrix.archive }}
+          SHA256: ${{ matrix.checksum }}
+        run: |
+          curl -fsSL --retry 3 -o "$ARCHIVE" "https://github.com/FFmpeg-Builds/FFmpeg-Builds/releases/download/autobuild-2026-11-30-12-45/$ARCHIVE"
+          echo "$SHA256  $ARCHIVE" | sha256sum --check
+          python -c 'import os, shutil; shutil.unpack_archive(os.environ["ARCHIVE"], "build/tools")'
+          mv build/tools/ffmpeg-* build/ffmpeg
+          python - <<'PY'
+          from pathlib import Path
+          import os
+          with open(os.environ["GITHUB_ENV"], "a", encoding="utf-8") as env:
+              for tool in ("ffmpeg", "ffprobe"):
+                  filename = tool + (".exe" if os.name == "nt" else "")
+                  path = (Path("build/ffmpeg/bin") / filename).resolve(strict=True)
+                  print(f"{tool.upper()}={path}", file=env)
+          PY
+      - name: Test the editor with the release codecs
+        run: python -m unittest discover -s tests/desktop
+      - name: Get previous release for delta generation
+        if: inputs.publish || (github.event_name == 'push' && startsWith(github.ref, 'refs/tags/'))
+        env:
+          GH_TOKEN: ${{ github.token }}
+          CHANNEL: ${{ matrix.channel }}
+        run: |
+          names=$(gh api "repos/$GITHUB_REPOSITORY/releases" --jq '.[] | select(.draft == false and .prerelease == false) | .assets[].name')
+          if grep -Fxq "releases.$CHANNEL.json" <<< "$names"; then
+            vpk download github --skip-updates --repoUrl "$GITHUB_SERVER_URL/$GITHUB_REPOSITORY" --channel "$CHANNEL" --outputDir build/releases
+          fi
+      - name: Build and verify the desktop package and update feed
+        env:
+          VERSION: ${{ steps.version.outputs.number }}
+        run: |
+          python packaging/build.py build/ffmpeg --version "$VERSION"
+          python packaging/check_release.py build/releases
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Video-Stager-${{ matrix.channel }}
+          path: build/releases/
+          compression-level: 0
+          if-no-files-found: error
+
+  publish:
+    needs: build
+    if: inputs.publish || (github.event_name == 'push' && startsWith(github.ref, 'refs/tags/'))
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/setup-dotnet@v5
+        with:
+          dotnet-version: '8.0.x'
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: Video-Stager-*
+      - name: Publish one release with both downloads
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: v${{ needs.build.outputs.version }}
+        run: |
+          dotnet tool install --global vpk --version "$VPK_VERSION"
+          args=(--repoUrl "$GITHUB_SERVER_URL/$GITHUB_REPOSITORY" --token "$GH_TOKEN" --tag "$TAG" --targetCommitish "$GITHUB_SHA" --skip-updates)
+          vpk upload github "${args[@]}" --channel win --outputDir Video-Stager-win
+          vpk upload github "${args[@]}" --channel linux --outputDir Video-Stager-linux --merge --publish
