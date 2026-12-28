@@ -16,6 +16,14 @@ CODECS = {"libx264": "H.264", "libx265": "H.265", "libaom-av1": "AV1"}
 PREFIX = {"libx264": "h264", "libx265": "hevc", "libaom-av1": "av1"}
 
 
+def _driver_environment():
+    # PyInstaller puts Qt's libva ahead of the host's driver stack. FFmpeg
+    # finds its own codecs via RPATH. Keep the change local to child processes.
+    if sys.platform == "linux" and getattr(sys, "frozen", False):
+        return {"LD_LIBRARY_PATH": os.environ.get("LD_LIBRARY_PATH_ORIG", "")}
+    return {}
+
+
 @dataclass(frozen=True)
 class Device:
     # Save the hardware identity separately from potentially volatile device indices.
@@ -24,6 +32,7 @@ class Device:
     backend: str
     selector: str
     codecs: tuple[str, ...] = ()
+    failures: tuple[str, ...] = ()
 
     @property
     def input_options(self):
@@ -46,7 +55,7 @@ class Device:
 
     def encoder_options(self, codec):
         result = ["-c:v", f"{PREFIX[codec]}_{self.backend}"]
-        if self.backend == "nvenc":
+        if self.backend == "nvenc" and self.selector:
             # The child process sees only the selected CUDA UUID.
             result += ["-gpu", "0"]
         if self.backend == "videotoolbox":
@@ -55,10 +64,15 @@ class Device:
 
     @property
     def environment(self):
-        return {"CUDA_VISIBLE_DEVICES": self.selector} if self.backend == "nvenc" else {}
+        env = _driver_environment()
+        if self.backend == "nvenc" and self.selector:
+            env["CUDA_VISIBLE_DEVICES"] = self.selector
+        return env
 
 
 def _run(args, env=None):
+    if env is None:
+        env = {**os.environ, **_driver_environment()}
     return subprocess.run(args, timeout=6, stdin=subprocess.DEVNULL, capture_output=True,
                           env=env, encoding="utf-8", errors="replace",
                           creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
@@ -97,40 +111,92 @@ def _linux_devices():
         yield Device(f"vaapi:{slot}:{vendor}:{model}", f"{label} · VA-API · {node.name}", "vaapi", str(node))
 
 
-def candidates():
+def _windows_devices(program, stopped):
+    # FFmpeg can silently use the default D3D11 device for an out-of-range
+    # index. Check which adapter DXGI actually reported before testing codecs.
+    backends = {"1002": ("amf", "AMD AMF"), "8086": ("qsv", "Intel Quick Sync")}
+    previous_timeout = False
+    for index in range(32):
+        if stopped and stopped.is_set():
+            return
+        try:
+            result = _run([program, "-hide_banner", "-nostdin", "-v", "verbose",
+                           "-init_hw_device", f"d3d11va=gpu:{index}",
+                           "-f", "lavfi", "-i", "color=s=16x16", "-frames:v", "1", "-f", "null", "-"])
+        except subprocess.TimeoutExpired:
+            if previous_timeout:
+                return
+            previous_timeout = True
+            continue
+        previous_timeout = False
+        adapter = re.search(r"Using device ([0-9a-f]{4}):[0-9a-f]{4} \(([^\n]+)\)", result.stderr, re.I)
+        if not adapter:
+            # A build without adapter descriptions can still test the default.
+            if not index:
+                for backend, name in backends.values():
+                    yield Device(f"{backend}:0", f"{name} · Default adapter", backend, "0")
+            return
+        vendor, label = adapter.groups()
+        if vendor.lower() in backends:
+            backend, name = backends[vendor.lower()]
+            yield Device(f"{backend}:{index}", f"{label} · {name} · Adapter {index}", backend, str(index))
+
+
+def _nvidia_devices():
+    program = shutil.which("nvidia-smi")
+    if program:
+        try:
+            info = _run([program, "--query-gpu=uuid,name", "--format=csv,noheader"])
+        except (OSError, subprocess.TimeoutExpired):
+            return
+        if info.returncode:
+            return
+        for line in info.stdout.splitlines():
+            uuid, _, name = line.partition(",")
+            uuid, name = uuid.strip(), name.strip()
+            if uuid.startswith("GPU-") and name:
+                yield Device(uuid, f"{name} · NVENC · {uuid[4:12]}", "nvenc", uuid)
+
+
+def candidates(program=None, stopped=None, selected=""):
     if sys.platform == "darwin":
         yield Device("videotoolbox", "Apple VideoToolbox", "videotoolbox", "")
         return
     if sys.platform.startswith("linux"):
         yield from _linux_devices()
     elif sys.platform == "win32":
-        # D3D11 indices are adapter indices, not vendor-specific card numbers.
-        for i in range(8):
-            for backend, name in (("amf", "AMD AMF"), ("qsv", "Intel Quick Sync")):
-                yield Device(f"{backend}:{i}", f"{name} · Adapter {i}", backend, str(i))
-    if shutil.which("nvidia-smi"):
-        info = _run(["nvidia-smi", "--query-gpu=uuid,name", "--format=csv,noheader"])
-        for line in info.stdout.splitlines():
-            uuid, _, name = line.partition(",")
-            if uuid.startswith("GPU-") and name:
-                yield Device(uuid, f"{name.strip()} · NVENC · {uuid[4:12]}", "nvenc", uuid)
+        yield from _windows_devices(program or ffmpeg(), stopped)
+    if stopped and stopped.is_set():
+        return
+    # NVENC can work without the optional management utility. Let FFmpeg
+    # select a visible adapter, still requiring a real encode for every codec.
+    nvidia = list(_nvidia_devices())
+    yield from nvidia
+    if not nvidia or selected == "nvenc:auto":
+        yield Device("nvenc:auto", "NVIDIA NVENC · Automatic", "nvenc", "")
 
 
 def probe_device(program, device, stopped=None):
     supported = []
+    failures = []
     for codec in CODECS:
         if stopped and stopped.is_set():
             break
-        args = [program, "-v", "error", "-nostdin", *device.input_options,
+        args = [program, "-v", "error", "-nostdin", "-abort_on", "empty_output_stream", *device.input_options,
                 "-f", "lavfi", "-i", "color=size=640x360:rate=30", "-frames:v", "2",
                 "-vf", "setsar=1" + device.upload, *device.encoder_options(codec),
                 "-b:v", "1000000", "-f", "null", "-"]
         try:
-            if _run(args, {**os.environ, **device.environment}).returncode == 0:
+            result = _run(args, {**os.environ, **device.environment})
+            if result.returncode == 0:
                 supported.append(codec)
+            else:
+                reason = (result.stderr or "").strip().splitlines()
+                error = reason[0][:300] if reason else f"FFmpeg exited with code {result.returncode}."
+                failures.append(f"{CODECS[codec]} — {error}")
         except subprocess.TimeoutExpired:
-            break
-    return replace(device, codecs=tuple(supported))
+            failures.append(f"{CODECS[codec]} — Test timed out.")
+    return replace(device, codecs=tuple(supported), failures=tuple(failures))
 
 
 class RenderDevices(QObject):
@@ -142,6 +208,7 @@ class RenderDevices(QObject):
         self.config = QSettings(str(config_dir / "settings.ini"), QSettings.IniFormat)
         self.selected = self.config.value("render/device", "", str)
         self.available = {}
+        self.tested = []
         self.scanning = False
         self.scanned = False
         self.error = ""
@@ -172,7 +239,8 @@ class RenderDevices(QObject):
     def _receive(self, devices, message):
         self.scanning = False
         self.scanned = True
-        self.available = {device.identity: device for device in devices}
+        self.tested = devices
+        self.available = {device.identity: device for device in devices if device.codecs}
         self.error = message
         self.changed.emit()
 
@@ -181,12 +249,10 @@ class RenderDevices(QObject):
         message = ""
         try:
             program = ffmpeg()
-            for candidate in candidates():
+            for candidate in candidates(program, self.stopped, self.selected):
                 if self.stopped.is_set():
                     return
-                device = probe_device(program, candidate, self.stopped)
-                if device.codecs:
-                    devices.append(device)
+                devices.append(probe_device(program, candidate, self.stopped))
         except (RuntimeError, OSError, subprocess.TimeoutExpired) as exc:
             message = str(exc)
         if not self.stopped.is_set():

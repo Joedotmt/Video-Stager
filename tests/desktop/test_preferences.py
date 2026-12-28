@@ -1,4 +1,6 @@
 """Portable checks for the text format and hardware encoder selection."""
+import os
+import sys
 import unittest
 from dataclasses import replace
 from pathlib import Path
@@ -91,3 +93,24 @@ class GPUCommands(unittest.TestCase):
             self.assertEqual(args[args.index("-gpu") + 1], "0")
         with self.assertRaises(ValueError):
             command(self.job, "input.mp4", result)
+
+    def test_packaged_linux_gpu_uses_host_libraries_for_probe_and_export(self):
+        card = Device("slot1", "Radeon", "vaapi", "/dev/dri/renderD128")
+        for original in (None, "/host/lib:/other/lib"):
+            env = {"LD_LIBRARY_PATH": "/app/_internal"}
+            if original:
+                env["LD_LIBRARY_PATH_ORIG"] = original
+            with (self.subTest(original=original), patch.dict(os.environ, env, clear=True),
+                  patch.object(sys, "platform", "linux"), patch.object(sys, "frozen", True, create=True),
+                  patch("video_compressor.devices._run", return_value=CompletedProcess([], 0)) as run):
+                result = probe_device("ffmpeg", card)
+                self.assertEqual(result.environment["LD_LIBRARY_PATH"], original or "")
+                for call in run.call_args_list:
+                    self.assertEqual(call.args[1]["LD_LIBRARY_PATH"], original or "")
+                self.assertEqual(os.environ["LD_LIBRARY_PATH"], "/app/_internal")
+
+    def test_source_build_keeps_library_path(self):
+        card = Device("slot1", "Radeon", "vaapi", "/dev/dri/renderD128")
+        with (patch.object(sys, "platform", "linux"), patch.object(sys, "frozen", False, create=True),
+              patch.dict(os.environ, LD_LIBRARY_PATH="/local/lib")):
+            self.assertNotIn("LD_LIBRARY_PATH", card.environment)

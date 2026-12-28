@@ -849,6 +849,34 @@ class DesktopTests(QtTests):
             QTest.keyClick(e.canvas, Qt.Key_P, Qt.ControlModifier)
             play.assert_called_once()
 
+    def test_failed_gpu_shows_diagnostics_and_can_be_replaced_by_cpu(self):
+        w = self.w
+        failed = Device("slot-1", "GPU 1", "vaapi", "/dev/dri/renderD135",
+                        failures=("H.264 — Permission denied",))
+        w.devices.choose(failed.identity)
+        w.devices.finished.emit([failed], "")
+        self.assertNotIn(failed.identity, w.devices.available)
+        self.assertFalse(w.export_button.isEnabled())
+        w.shortcuts_path.write_text("invalid shortcut")
+        dialog = Preferences(w, w.devices, w.shortcuts_path, w.editor.bindings)
+        self.assertIn("CPU", dialog.hint.text())
+        results = []
+
+        def read_report():
+            report = self.app.activeModalWidget()
+            results.append(report.findChild(QPlainTextEdit).toPlainText())
+            report.accept()
+
+        QTimer.singleShot(10, read_report)
+        dialog.details.click()
+        self.assertIn("GPU 1", results[0])
+        self.assertIn("Permission denied", results[0])
+        dialog.device.setCurrentIndex(0)
+        dialog.accept()
+        self.assertFalse(w.devices.selected)
+        self.assertTrue(w.export_button.isEnabled())
+        self.assertEqual(w.shortcuts_path.read_text(), "invalid shortcut")
+
     def test_render_device_selection_and_codec_guard(self):
         w = self.w
         card = Device("slot-1", "GPU 1", "vaapi", "/dev/dri/renderD135", ("libx264", "libx265"))

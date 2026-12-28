@@ -30,7 +30,8 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - os: ubuntu-24.04
+          # Freeze against glibc 2.35 so the AppImage also runs on Ubuntu 22.04.
+          - os: ubuntu-22.04
             channel: linux
             archive: linux64-gpl-shared-9.1.tar.xz
             checksum: 85073619134aceab23f39b27e60fc7fed27a59e15b40ad12555b172bf4b595a5
@@ -70,17 +71,21 @@ jobs:
       - name: Prepare Qt libraries and AppImage tools
         if: runner.os == 'Linux'
         run: |
-          # Qt Multimedia links to video and audio libraries even for offscreen tests.
+          # Include the X11 plugin's dependencies in the frozen app. The offscreen
+          # plugin works without them even when a real desktop would fail to start.
           mkdir -p "$RUNNER_TEMP/qt-deps"/{lists,archives}/partial
           cd "$RUNNER_TEMP/qt-deps"
           apt-get -o Dir::State::lists="$PWD/lists" update
           apt-get -o Debug::NoLocking=true -o Dir::State::lists="$PWD/lists" -o Dir::Cache::archives="$PWD/archives" \
             --download-only --no-install-recommends -y install squashfs-tools \
-            libegl1 libgl1 libopengl0 libxkbcommon0 libpulse0 libva-drm2 libxrandr2
+            libegl1 libgl1 libopengl0 libxkbcommon0 libpulse0 libva-drm2 libxrandr2 \
+            libglib2.0-0 libfontconfig1 libgssapi-krb5-2 libdbus-1-3 \
+            libxkbcommon-x11-0 libxcb-cursor0 libxcb-icccm4 libxcb-image0 libxcb-keysyms1 \
+            libxcb-render-util0 libxcb-shape0 libxcb-util1 libxcb-xkb1
           shopt -s nullglob
           for package in archives/*.deb; do dpkg-deb -x "$package" root; done
           libs="$PWD/root/usr/lib/x86_64-linux-gnu"
-          echo "LD_LIBRARY_PATH=$libs:$libs/pulseaudio:${LD_LIBRARY_PATH}" >> "$GITHUB_ENV"
+          echo "LD_LIBRARY_PATH=$libs:$libs/pulseaudio:$PWD/root/lib/x86_64-linux-gnu${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}" >> "$GITHUB_ENV"
           echo "$PWD/root/usr/bin" >> "$GITHUB_PATH"
       - name: Install build dependencies
         run: |

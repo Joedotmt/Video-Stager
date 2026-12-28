@@ -18,6 +18,27 @@ sys.path.insert(0, str(ROOT))
 from video_compressor import updates
 
 
+def check_runtime(internal, windows):
+    if not windows:
+        # A development machine may supply all of these even when a user's
+        # desktop cannot. Keep the platform GL, Wayland and driver stack native.
+        x11 = ("libxkbcommon-x11.so.0", "libxcb-cursor.so.0", "libxcb-icccm.so.4",
+               "libxcb-image.so.0", "libxcb-keysyms.so.1", "libxcb-render-util.so.0",
+               "libxcb-shape.so.0", "libxcb-util.so.1", "libxcb-xkb.so.1")
+        missing = [name for name in x11 if not (internal / name).is_file()]
+        assert not missing, f"Missing X11 libraries in AppImage: {missing}"
+
+    # CI machines need no physical GPUs to catch a release build that dropped
+    # a backend. The editor still tests real encodes on each user's hardware.
+    program = internal / "tools/bin" / ("ffmpeg.exe" if windows else "ffmpeg")
+    output = subprocess.check_output([program, "-hide_banner", "-encoders"], timeout=30, text=True)
+    encoders = {fields[1] for line in output.splitlines() if len(fields := line.split()) >= 2}
+    backends = ("nvenc", "amf", "qsv") if windows else ("nvenc", "vaapi")
+    expected = {f"{codec}_{backend}" for backend in backends for codec in ("h264", "hevc", "av1")}
+    expected.update(("libx264", "libx265", "libaom-av1", "aac"))
+    assert expected <= encoders, f"Missing FFmpeg encoders: {sorted(expected - encoders)}"
+
+
 def verify(feed, root):
     windows = sys.platform == "win32"
     channel = "win" if windows else "linux"
@@ -52,6 +73,7 @@ def verify(feed, root):
     subprocess.run([command, "--self-test"], env=env, cwd=root, check=True, timeout=120)
 
     internal = current / "_internal"
+    check_runtime(internal, windows)
     for name in ("LICENSE", "THIRD_PARTY.md"):
         assert (internal / "licenses" / name).read_bytes() == (ROOT / name).read_bytes()
     logo = Path("brand/video-stager.svg")

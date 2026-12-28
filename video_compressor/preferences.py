@@ -1,7 +1,7 @@
 """Application settings, separate from the current video's compression options."""
 from PySide6.QtCore import Qt, QUrl
 from PySide6.QtGui import QDesktopServices
-from PySide6.QtWidgets import (QDialog, QFrame, QHeaderView, QLabel,
+from PySide6.QtWidgets import (QDialog, QFrame, QHeaderView, QLabel, QPlainTextEdit,
                                QTreeWidget, QTreeWidgetItem, QVBoxLayout)
 
 from .devices import CODECS
@@ -28,7 +28,8 @@ class Preferences(QDialog):
         self.device.setAccessibleName("Render device")
         self.device.currentIndexChanged.connect(self.device_hint)
         self.refresh = button("Rescan", devices.refresh, "Check available GPUs and codecs")
-        controls = row(self.device, self.refresh, name="device", margin=0)
+        self.details = button("Details…", self.show_device_details, "Show GPU encoder test results")
+        controls = row(self.device, self.refresh, self.details, name="device", margin=0)
         controls.layout().setStretch(0, 1)
         render.addWidget(controls)
         self.hint = QLabel(objectName="muted", wordWrap=True)
@@ -77,6 +78,7 @@ class Preferences(QDialog):
         self.device.setCurrentIndex(self.device.findData(selected))
         self.device.blockSignals(False)
         self.refresh.setEnabled(not self.devices.scanning)
+        self.details.setEnabled(self.devices.scanned and not self.devices.scanning)
         self.device_hint()
 
     def device_hint(self):
@@ -85,7 +87,7 @@ class Preferences(QDialog):
         if self.devices.scanning:
             hint = "Testing GPU encoders with FFmpeg…"
         elif identity and not device:
-            hint = "This GPU is unavailable. Choose another device to export."
+            hint = "This GPU is unavailable. Rescan or choose CPU to export."
         elif device:
             codecs = " · ".join(CODECS[key] for key in device.codecs)
             hint = f"{codecs}    —    GPU encoding uses hardware defaults for preset and tune."
@@ -97,6 +99,28 @@ class Preferences(QDialog):
             hint = "H.264 · H.265 · AV1    —    Select a GPU above to use hardware encoding for exports."
         self.hint.setText(hint)
 
+    def show_device_details(self):
+        lines = []
+        for device in self.devices.tested:
+            lines.append(device.label)
+            if device.identity == "nvenc:auto":
+                lines.append("FFmpeg checks for NVENC even when no NVIDIA card is listed.")
+            if device.codecs:
+                lines.append("Passed — " + " · ".join(CODECS[key] for key in device.codecs))
+            lines.extend(device.failures)
+            lines.append("")
+        if self.devices.error:
+            lines.append(self.devices.error)
+        dialog = QDialog(self, windowTitle="GPU encoder tests")
+        dialog.resize(600, 360)
+        layout = QVBoxLayout(dialog)
+        output = QPlainTextEdit(readOnly=True)
+        output.setPlainText("\n".join(lines).strip() or "No GPU devices found.")
+        layout.addWidget(output)
+        layout.addWidget(button("Close", dialog.accept), alignment=Qt.AlignRight)
+        dialog.exec()
+        dialog.deleteLater()
+
     def warn(self, message):
         self.warning.setText(message)
         self.warning.show()
@@ -104,10 +128,12 @@ class Preferences(QDialog):
     def reload(self):
         self.reset_pending = False
         self.original = None
+        self.invalid_shortcuts = False
         try:
             self.original = read_shortcuts(self.path)
             preview = Bindings(self.original)
         except (OSError, ValueError) as exc:
+            self.invalid_shortcuts = True
             self.warn(str(exc))
             self.populate_reference(self.bindings)
         else:
@@ -144,7 +170,10 @@ class Preferences(QDialog):
                         raise ValueError("The file changed on disk. Reload it before restoring defaults.")
                     save_shortcuts(self.path, DEFAULT_TEXT)
                     self.original = disk = DEFAULT_TEXT
-                self.bindings = Bindings(disk)
+                # An existing shortcuts error must not trap users on a missing
+                # GPU. Still validate edits made while this dialog was open.
+                if not self.invalid_shortcuts or disk != self.original:
+                    self.bindings = Bindings(disk)
             self.devices.choose(self.device.currentData())
         except (OSError, ValueError) as exc:
             self.warn(str(exc))
