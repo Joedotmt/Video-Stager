@@ -18,7 +18,7 @@ from PySide6.QtGui import (QDesktopServices, QDragEnterEvent, QDragLeaveEvent,
 from PySide6.QtMultimedia import QAudioBufferOutput, QAudioFormat, QMediaPlayer
 from PySide6.QtTest import QTest
 from PySide6.QtWidgets import (QApplication, QFileDialog, QLabel, QLineEdit, QMessageBox,
-                               QPlainTextEdit, QPushButton, QTabBar)
+                               QPlainTextEdit, QPushButton)
 
 from video_compressor import BRAND
 from video_compressor.__main__ import configure_file_picker
@@ -111,6 +111,7 @@ class HeaderTests(QtTests):
         window = Window()
         self.addCleanup(window.close)
         self.assertFalse(window.windowIcon().pixmap(32, 32).isNull())
+        self.assertEqual(window.header.logo.icon().cacheKey(), window.windowIcon().cacheKey())
         logo = window.drop_zone.findChild(QLabel, "appLogo")
         self.assertFalse(logo.pixmap().isNull())
 
@@ -119,6 +120,7 @@ class HeaderTests(QtTests):
             window = Window()
             self.addCleanup(window.close)
             self.assertIsNone(window.drop_zone.findChild(QLabel, "appLogo"))
+            self.assertTrue(window.header.logo.isHidden())
 
     def test_home_drag_keeps_the_drop_zone_above_the_highlight(self):
         window = Window()
@@ -163,13 +165,15 @@ class HeaderTests(QtTests):
         self.addCleanup(window.close)
         window.show()
         QTest.qWait(20)
-        self.assertFalse(window.home_button.isVisible())
-        self.assertFalse(window.sidebar_toggle.isVisible())
+        self.assertTrue(window.home_button.isChecked())
+        self.assertTrue(window.home_button.isVisible())
+        self.assertTrue(all(not tab.isEnabled() for tab in window.editor.tabs.values()))
+        self.assertFalse(window.export_panel.isVisible())
         self.assertFalse(window.header.output.text())
         self.assertFalse(window.header.outputinfo.text())
         self.assertFalse(window.export_button.isVisible())
         self.assertFalse(window.header.divider.isVisible())
-        self.assertTrue(window.open_button.isVisible())
+        self.assertFalse(any(b.text() == "Choose Video…" for b in window.findChildren(QPushButton)))
         self.assertTrue(window.menu_button.isVisible())
         self.assertFalse(window.notification.isVisible())
         self.assertEqual(window.status.text(), "")
@@ -189,7 +193,7 @@ class HeaderTests(QtTests):
         self.assertFalse(window.bar.isVisible())
         window.dismiss.click()
         self.assertFalse(window.notification.isVisible())
-        self.assertFalse(window.sidebar_toggle.isVisible())
+        self.assertFalse(window.export_panel.isVisible())
         self.assertFalse(window.export_button.isVisible())
 
     @unittest.skipUnless(sys.platform.startswith("linux"), "Linux desktop integration")
@@ -231,9 +235,9 @@ class HeaderTests(QtTests):
         self.assertEqual(header.filename.text(), "Video Stager")
         self.assertEqual(window.windowTitle(), "Video Stager")
         self.assertEqual(header.y(), 0)
-        for widget in [window.menu_button, window.open_button, window.export_button]:
+        for widget in [window.menu_button, header.logo]:
             self.assertTrue(header.isAncestorOf(widget))
-        self.assertFalse(header.isAncestorOf(window.sidebar_toggle))
+        self.assertFalse(header.isAncestorOf(window.export_button))
         handle = window.windowHandle()
         with patch.object(handle, "startSystemMove") as move:
             QTest.mousePress(header.filename, Qt.LeftButton, pos=QPoint(5, 6))
@@ -377,6 +381,7 @@ class DesktopTests(QtTests):
         self.assertIn(e.bindings.label("mark_out"), e.mark_out.toolTip())
         self.assertFalse(w.shortcuts["open"].keys())
         self.assertEqual(w.shortcuts["settings"].keys()[0].toString(), "F2")
+        e.tabs["Crop"].click()
         e.crop_fields[2].setFocus()
         QTest.keyClick(e.crop_fields[2], Qt.Key_K)
         self.assertEqual(e.cuts.kept(), [(25, 75)])
@@ -387,7 +392,8 @@ class DesktopTests(QtTests):
 
     def test_window_wide_drop_feedback_and_replacement(self):
         w = self.w
-        self.assertTrue(w.sidebar.isVisible())
+        w.editor.tabs["Export"].click()
+        self.assertTrue(w.export_panel.isVisible())
         self.assertTrue(w.export_button.isVisible())
         mime = QMimeData()
         header = QPointF(36, 25)
@@ -423,10 +429,10 @@ class DesktopTests(QtTests):
         self.wait(lambda: w.task is None)
         self.assertEqual(w.path, self.silent)
 
-    def test_home_unloads_video_and_allows_another_file(self):
+    def test_home_pauses_and_keeps_video_until_replacement(self):
         w, e = self.w, self.e
         self.assertTrue(w.home_button.isVisible())
-        self.assertTrue(w.header.isAncestorOf(w.home_button))
+        self.assertTrue(w.navigation.isAncestorOf(w.home_button))
         e.seek(15)
         # Decode into a buffer so this test runs without a desktop audio server.
         e.player.setAudioBufferOutput(QAudioBufferOutput(e.player))
@@ -436,23 +442,18 @@ class DesktopTests(QtTests):
             QTest.mouseClick(w.home_button, Qt.LeftButton)
             confirm.assert_not_called()
         self.assertTrue(w.drop_zone.isVisible())
-        self.assertFalse(w.home_button.isVisible())
+        self.assertTrue(w.home_button.isChecked())
         self.assertFalse(w.export_button.isVisible())
-        self.assertFalse(w.sidebar_toggle.isVisible())
         self.assertFalse(w.notification.isVisible())
-        self.assertEqual(w.header.filename.text(), "Video Stager")
-        self.assertFalse(w.header.filename.toolTip())
-        self.assertFalse(w.header.fileinfo.isVisible())
-        self.assertFalse(w.header.output.text())
-        self.assertFalse(w.header.outputinfo.text())
-        self.assertIsNone(w.path)
-        self.assertIsNone(e.source)
-        self.assertTrue(e.player.source().isEmpty())
+        self.assertEqual(w.header.filename.text(), self.source.name)
+        self.assertTrue(w.header.fileinfo.isVisible())
+        self.assertEqual(w.path, self.source)
         self.assertFalse(e.player.isPlaying())
         self.assertFalse(e.seek_timer.isActive())
-        self.assertFalse(e.canvas.frame.isValid())
-        self.assertFalse(e.timeline.audio_rows)
-        self.assertFalse(e.audio.tracks)
+        self.assertTrue(e.canvas.frame.isValid())
+        self.assertTrue(e.timeline.audio_rows)
+        self.assertEqual(e.audio.tracks, (0,))
+        self.assertTrue(w.header.isAncestorOf(e.proxy))
         self.assertTrue(self.source.exists())
         w.open_file(self.silent)
         self.wait(lambda: not w.task and e.canvas.frame.isValid())
@@ -472,32 +473,54 @@ class DesktopTests(QtTests):
         self.wait(lambda: w.task is None and not e.loading)
         preview = w.preview_path
         with patch.object(QMessageBox, "question", return_value=QMessageBox.Cancel) as confirm:
+            w.header.logo.click()
+            self.assertTrue(w.drop_zone.isVisible())
+            self.assertTrue(preview.exists())
+            w.open_file(self.source)
+            self.assertTrue(e.isVisible())
             w.home_button.click()
+            confirm.assert_not_called()
+            w.open_file(self.silent)
             confirm.assert_called_once()
+        self.assertTrue(w.drop_zone.isVisible())
         self.assertTrue(preview.exists())
-        self.assertTrue(e.isVisible())
         self.assertEqual(e.cuts.kept(), [(15, 100)])
         with patch.object(QMessageBox, "question", return_value=QMessageBox.Discard):
-            w.home_button.click()
-        self.assertTrue(w.drop_zone.isVisible())
+            bad = self.folder / "bad.mp4"
+            bad.write_bytes(b"not a video")
+            w.open_file(bad)
+            self.wait(lambda: w.task is None)
+            self.assertTrue(w.drop_zone.isVisible())
+            self.assertEqual(w.path, self.source)
+            self.assertTrue(preview.exists())
+            self.assertEqual(e.cuts.kept(), [(15, 100)])
+            w.open_file(self.silent)
+            self.wait(lambda: w.task is None)
+        self.assertEqual(w.path, self.silent)
         self.assertFalse(preview.exists())
         self.assertIsNone(w.preview_path)
         self.assertEqual(e.proxy.text(), "Create preview")
         self.assertTrue(self.source.exists())
 
     def test_home_checks_active_field_and_recognizes_reverted_edits(self):
+        self.e.tabs["Crop"].click()
         width = self.e.crop_fields[2]
         width.setFocus()
         width.selectAll()
         QTest.keyClicks(width, "120")
         with patch.object(QMessageBox, "question", return_value=QMessageBox.Cancel) as confirm:
             self.w.home_button.click()
-            confirm.assert_called_once()
+            confirm.assert_not_called()
             self.assertEqual(self.e.model.crop.w, 120)
-            self.e.reset_crop()
-            self.w.home_button.click()
+            self.w.open_file(self.silent)
             confirm.assert_called_once()
-        self.assertTrue(self.w.drop_zone.isVisible())
+            self.e.tabs["Crop"].click()
+            self.e.reset_crop()
+            self.w.go_home()
+            self.w.open_file(self.silent)
+            confirm.assert_called_once()
+        self.wait(lambda: self.w.task is None)
+        self.assertEqual(self.w.path, self.silent)
 
     def test_live_scale_expressions_and_locked_ratio(self):
         e = self.e
@@ -528,21 +551,47 @@ class DesktopTests(QtTests):
         self.assertIsNone(self.w.validate())
         self.assertEqual(height.text(), "3*20/0")
 
-    def test_single_workspace_and_sidebar(self):
+    def test_workflows_share_canvas_transport_and_edits(self):
         w, e, s = self.w, self.e, self.w.settings
-        self.assertIsNone(w.findChild(QTabBar))
-        self.assertTrue(e.canvas.isVisible() and s.target.isVisible())
+        self.assertTrue(e.canvas.isVisible() and e.timeline.isVisible())
+        self.assertFalse(s.target.isVisible())
         self.assertTrue(e.isAncestorOf(s))
         self.assertEqual(e.timeline.width(), e.width())
-        self.assertTrue(e.isAncestorOf(w.sidebar_toggle))
-        self.assertLessEqual(w.sidebar_toggle.width(), 20)
-        self.assertEqual(w.sidebar_toggle.x(), e.canvas.geometry().right() + 1)
-        self.assertEqual(w.sidebar_toggle.height(), w.sidebar.height())
-        self.assertEqual(w.sidebar_toggle.geometry().right() + 1, w.sidebar.x())
         self.assertFalse(w.notification.isVisible())
         self.assertEqual(w.status.text(), "")
-        self.assertEqual(e.trim_bar.geometry().bottom(), e.height() - 1)
-        self.assertEqual(w.pages.geometry().bottom(), w.centralWidget().height() - 1)
+        self.assertEqual(w.navigation.geometry().bottom(), w.centralWidget().height() - 1)
+        self.assertLess(w.home_button.x(), e.tabs["Timeline"].x())
+        self.assertLess(w.header.logo.geometry().right(), w.header.filename.x())
+        for field in (e.zoom, e.position, e.duration, *e.boundaries):
+            metrics = field.fontMetrics()
+            self.assertEqual(metrics.horizontalAdvance("111.11"), metrics.horizontalAdvance("888.88"))
+        self.assertFalse(e.mode.isVisible())
+        self.assertFalse(e.kept_only.isVisible())
+        self.assertEqual(e.trim_bar.frameWidth(), 0)
+        self.assertEqual(e.play_button.parentWidget().frameWidth(), 0)
+        canvas = e.canvas.geometry()
+        transport = e.play_button.mapTo(w, QPoint())
+        for name, tab in e.tabs.items():
+            tab.click()
+            self.app.processEvents()
+            self.assertEqual(e.workflow, name)
+            self.assertEqual(e.canvas.geometry(), canvas)
+            self.assertTrue(e.canvas.isVisible())
+            self.assertEqual(e.play_button.mapTo(w, QPoint()), transport)
+            self.assertTrue(e.proxy.isVisible())
+            self.assertTrue(e.zoom_controls.isVisible())
+            self.assertEqual(e.timeline.isVisible(), name == "Timeline")
+            self.assertEqual(e.scrubber.isVisible(), name != "Timeline")
+            self.assertEqual(e.trim_bar.isVisible(), name == "Timeline")
+            self.assertEqual(e.crop_strip.isVisible(), name == "Crop")
+            self.assertEqual(e.scale_strip.isVisible(), name == "Scale")
+            self.assertEqual(s.isVisible(), name == "Export")
+            self.assertEqual(w.export_button.isVisible(), name == "Export")
+            self.assertLess(e.tracks.mapTo(w, e.tracks.rect().bottomLeft()).y(), transport.y())
+            if name != "Timeline":
+                self.assertEqual(e.scrubber.ends, [e.source.frames])
+        self.assertTrue(w.export_panel.isAncestorOf(w.export_button))
+        self.assertTrue(e.canvas.isAncestorOf(w.export_panel))
         for control in (e.mark_in, e.mark_out, e.mode, e.kept_only, e.inspector):
             self.assertTrue(e.trim_bar.isAncestorOf(control))
         self.assertEqual(set(s.findChildren(QLineEdit)), {s.fps, s.target, s.speed, s.audio_kbps})
@@ -560,20 +609,118 @@ class DesktopTests(QtTests):
         e.seek(15)
         e.mark(True)
         before = w.validate()
-        canvas_width = e.canvas.width()
-        arrow = w.sidebar_toggle.icon().cacheKey()
-        w.sidebar_toggle.click()
-        self.app.processEvents()
+        e.tabs["Timeline"].click()
         self.assertFalse(s.isVisible())
-        self.assertTrue(w.sidebar_toggle.isVisible())
-        self.assertEqual(w.sidebar_toggle.geometry().right(), e.width() - 1)
-        self.assertNotEqual(arrow, w.sidebar_toggle.icon().cacheKey())
-        self.assertGreater(e.canvas.width(), canvas_width)
+        self.assertTrue(e.mode.isVisible())
         self.assertEqual(w.validate(), before)
-        w.sidebar_toggle.click()
-        self.app.processEvents()
+        e.tabs["Export"].click()
         self.assertTrue(s.isVisible())
         self.assertEqual(w.validate(), before)
+
+    def test_timeline_zoom_keeps_anchor_and_pan_stops_on_hide(self):
+        t = self.e.timeline
+        x = t.viewport / 3
+        seconds = x / t.pps
+        t.zoom_to(2, x)
+        t.zoom_to(3, x)
+        self.assertTrue(t.motion.active)
+        self.wait(lambda: not t.motion.active)
+        self.assertEqual(t.zoom, 3)
+        self.assertAlmostEqual(seconds * t.pps - t.offset, x)
+        t.pan(50)
+        self.assertTrue(t.motion.active)
+        self.e.tabs["Crop"].click()
+        self.assertFalse(t.motion.active)
+        self.assertEqual(t.offset, 50)
+
+    def test_joined_preview_scrubs_steps_and_plays_only_kept_frames(self):
+        e, t = self.e, self.e.timeline
+        t.select_audio(())
+        for frame, mark in [(5, True), (20, False), (60, True), (75, False)]:
+            e.seek(frame)
+            e.mark(mark)
+        e.seek(0)
+        e.tabs["Crop"].click()
+        self.assertEqual(t.playhead, 5)
+        self.assertEqual(e.duration.text(), "/ 00:00:01.200")
+        self.assertEqual(e.scrubber.ends, [15, 30])
+        QTest.mouseClick(e.scrubber, Qt.LeftButton, pos=QPoint(e.scrubber.width() // 2, 20))
+        self.assertEqual(t.playhead, 60)
+        e.step(-1)
+        self.assertEqual(t.playhead, 19)
+        self.wait(lambda: round(e.canvas.frame.startTime() * 25 / 1e6) == 19)
+        e.tabs["Scale"].click()
+        e.play()
+        self.wait(lambda: not e.player.isPlaying())
+        self.assertEqual(e.display_frame(), 30)
+        self.assertEqual(t.playhead, 75)
+        self.assertLess(e.canvas.frame.startTime(), 3_000_000)
+        e.step(-1)
+        self.assertEqual(t.playhead, 74)
+        e.tabs["Timeline"].click()
+        self.assertEqual(e.duration.text(), "/ 00:00:04.000")
+        e.mode.setCurrentIndex(1)
+        e.tabs["Export"].click()
+        self.assertEqual(e.scrubber.ends, [5, 45, 70])
+        self.assertEqual(t.playhead, 75)
+        e.position.setFocus()
+        e.position.selectAll()
+        QTest.keyClicks(e.position, "0.2")
+        QTest.keyClick(e.position, Qt.Key_Return)
+        self.assertEqual(t.playhead, 20)
+        e.tabs["Timeline"].click()
+        e.cuts.ranges = [Segment(0, 100)]
+        e.cuts.selected = None
+        e.update_cuts()
+        e.tabs["Scale"].click()
+        self.assertFalse(e.scrubber.isEnabled())
+        self.assertFalse(e.play_button.isEnabled())
+        self.assertFalse(e.canvas.frame.isValid())
+        e.tabs["Timeline"].click()
+        self.wait(lambda: e.canvas.frame.isValid())
+        self.assertTrue(e.play_button.isEnabled())
+
+    def test_preview_follows_current_framing_and_stops_when_hidden(self):
+        e, c = self.e, self.e.canvas
+        e.tabs["Crop"].click()
+        self.wait(lambda: not c.motion.active)
+        scale = c.scale
+        point = QPointF(400, 180)
+        anchor = (point - c.origin) / scale
+        c.zoom_by(1.25, point)
+        c.zoom_by(1.25, point)
+        self.assertTrue(c.motion.active)
+        self.wait(lambda: not c.motion.active)
+        self.assertAlmostEqual(c.scale, scale * 1.25 ** 2)
+        self.assertLess(((point - c.origin) / c.scale - anchor).manhattanLength(), 1e-6)
+        for button in (Qt.MiddleButton, Qt.RightButton):
+            old = QPointF(c.origin)
+            start = c.center().toPoint()
+            delta = QPoint(36, -12)
+            QTest.mousePress(c, button, pos=start)
+            QTest.mouseMove(c, start + delta)
+            QTest.mouseRelease(c, button, pos=start + delta)
+            self.assertEqual(c.origin, old + delta)
+        framing = c.framing()
+        zoom, center = c.scale, c.center()
+        for name in ("Timeline", "Scale", "Timeline"):
+            e.tabs[name].click()
+            self.assertTrue(c.motion.active)
+            QTest.qWait(20)
+        self.wait(lambda: not c.motion.active)
+        self.assertLess(c.scale, zoom)
+        self.assertLess(c.center().y(), center.y())
+        self.assertLess((c.framing()[0] - framing[0]).manhattanLength(), 1e-6)
+        self.assertAlmostEqual(c.framing()[1], framing[1])
+        e.tabs["Scale"].click()
+        self.wait(lambda: not c.motion.active)
+        self.assertAlmostEqual(c.scale, zoom)
+        QTest.keyClick(c, Qt.Key_Z)
+        self.assertTrue(c.motion.active)
+        self.w.header.logo.click()
+        self.assertFalse(c.motion.active)
+        self.assertTrue(self.w.home_button.isChecked())
+        self.assertFalse(self.w.has_unexported_changes())
 
     def test_application_menu_and_mute_icon(self):
         w, e = self.w, self.e
@@ -601,12 +748,14 @@ class DesktopTests(QtTests):
     def test_small_window_keeps_controls_accessible(self):
         w, e, s = self.w, self.e, self.w.settings
         w.resize(800, 600)
+        e.tabs["Crop"].click()
+        self.assertTrue(e.canvas.rect().contains(e.crop_strip.geometry()))
+        e.tabs["Export"].click()
         s.advanced.click()
         QTest.qWait(20)
-        self.assertTrue(e.canvas.rect().contains(e.crop_strip.geometry()))
-        self.assertEqual(w.sidebar.horizontalScrollBar().maximum(), 0)
-        self.assertGreater(w.sidebar.verticalScrollBar().maximum(), 0)
-        viewport = w.sidebar.viewport()
+        self.assertEqual(w.export_panel.scroll.horizontalScrollBar().maximum(), 0)
+        self.assertGreater(w.export_panel.scroll.verticalScrollBar().maximum(), 0)
+        viewport = w.export_panel.scroll.viewport()
         self.assertTrue(viewport.rect().contains(s.speed.mapTo(viewport, s.speed.rect().center())))
         e.tool("Scale")
         width = e.scale_fields[0]
@@ -615,6 +764,7 @@ class DesktopTests(QtTests):
         QTest.keyClicks(width, "160/2")
         self.assertTrue(e.canvas.rect().contains(e.scale_strip.geometry()))
         self.assertTrue(e.scale_result.isVisible())
+        e.tabs["Timeline"].click()
         self.assertEqual(e.timeline.width(), e.width())
         e.seek(15)
         e.mark(True)
@@ -634,11 +784,19 @@ class DesktopTests(QtTests):
         self.assertIn("O  /  W", e.mark_out.toolTip())
 
     def test_compression_background_commits_and_advanced_disclosure(self):
+        self.e.tabs["Export"].click()
         s = self.w.settings
+        c, panel = self.e.canvas, self.w.export_panel
+        self.wait(lambda: not c.motion.active)
+        self.assertLess(c.crop_rect().right(), panel.x())
+        self.assertLess(panel.geometry().bottom(), self.e.tracks.y())
+        bounds = panel.pos(), panel.width(), c.crop_rect()
         self.assertFalse(s.codec.isVisible())
         self.assertTrue(s.advanced.isVisible())
         self.assertEqual(s.advanced.arrowType(), Qt.RightArrow)
         QTest.mouseClick(s.advanced, Qt.LeftButton)
+        self.app.processEvents()
+        self.assertEqual((panel.pos(), panel.width(), c.crop_rect()), bounds)
         self.assertTrue(s.codec.isVisible())
         self.assertEqual(s.advanced.arrowType(), Qt.DownArrow)
         self.e.resize_output(80, 120)
@@ -671,6 +829,7 @@ class DesktopTests(QtTests):
         self.assertLess(float(s.target.text()), original_size)
         self.assertIn("KB", w.header.outputinfo.text())
         self.assertNotIn("KB", w.status.text())
+        e.tabs["Export"].click()
         s.target.setFocus()
         s.target.selectAll()
         QTest.keyClicks(s.target, "1/2")
@@ -686,7 +845,8 @@ class DesktopTests(QtTests):
         self.wait(lambda: float(s.target.text()) < original_size)
         self.assertTrue(s.auto_target.isChecked())
         s.target.setText("0.3")
-        w.open_file(self.silent)
+        with patch.object(QMessageBox, "question", return_value=QMessageBox.Discard):
+            w.open_file(self.silent)
         self.wait(lambda: w.task is None)
         self.assertTrue(s.auto_target.isChecked())
         self.assertEqual(s.audio_size.text(), "—")
@@ -813,7 +973,8 @@ class DesktopTests(QtTests):
                 self.assertFalse(e.canvas.selected)
                 QTest.mouseRelease(t, Qt.LeftButton, pos=point)
                 self.assertIsNone(t.drag)
-                self.assertEqual(t.playhead, 64)
+                self.assertEqual(t.playhead, 25)  # Beyond the last cut, Scale starts at the first kept frame.
+                e.tabs["Timeline"].click()
 
         # A remapped command should also work, and releasing the pointer
         # should not undo playback started with Space during the drag.
@@ -883,7 +1044,10 @@ class DesktopTests(QtTests):
         w.devices.finished.emit([card], "")
         dialog = Preferences(w, w.devices, w.shortcuts_path, w.editor.bindings)
         self.assertEqual(dialog.device.currentData(), "")
+        self.assertEqual(dialog.device.currentText(), "CPU")
+        self.assertEqual(dialog.hint.text(), "H.264, H.265, AV1")
         dialog.device.setCurrentIndex(1)
+        self.assertEqual(dialog.hint.text(), "H.264, H.265")
         self.assertIn("H.265", dialog.hint.text())
         self.assertNotIn("AV1", dialog.hint.text())
         dialog.accept()
@@ -912,6 +1076,18 @@ class DesktopTests(QtTests):
         self.assertFalse(w.settings.tune.isEnabled())
         w.settings.codec.setCurrentIndex(0)
         self.assertTrue(w.settings.tune.isEnabled())
+
+    def test_identical_gpu_names_remain_distinguishable(self):
+        cards = [Device(str(i), "Same GPU", "amf", str(i), ("libx264",), details=f"Adapter {i}")
+                 for i in range(2)]
+        w = self.w
+        w.devices.finished.emit(cards, "")
+        dialog = Preferences(w, w.devices, w.shortcuts_path, w.editor.bindings)
+        self.assertEqual(dialog.device.itemText(1), "Same GPU (Adapter 0)")
+        self.assertEqual(dialog.device.itemText(2), "Same GPU (Adapter 1)")
+        dialog.device.setCurrentIndex(2)
+        dialog.accept()
+        self.assertEqual(w.devices.current, cards[1])
 
     def three_tracks(self):
         # A different default in the input must not override the first-track rule.
@@ -972,6 +1148,7 @@ class DesktopTests(QtTests):
             t.audio_rows[2].click()
             self.assertEqual(e.player.activeAudioTrack(), -1)
             self.assertTrue(e.player.isPlaying())
+            e.tabs["Export"].click()
             self.assertFalse(w.settings.audio_panel.body.isVisible())
             self.assertTrue(w.settings.audio.isVisible())
             self.assertFalse(w.settings.audio_size.isVisible())
@@ -1122,6 +1299,7 @@ class DesktopTests(QtTests):
         center = t.audio_top + t.audio_height // 2
         for zoom, seconds in [(1, 0), (2, .25), (5, .7)]:
             t.zoom_to(zoom, 0, seconds)
+            self.wait(lambda: not t.motion.active)
             image = t.grab().toImage()
             ratio = image.devicePixelRatio()
 
@@ -1131,6 +1309,7 @@ class DesktopTests(QtTests):
             self.assertEqual(color(20), "#213b39")
             self.assertEqual(color(30), "#73d4b8")
         t.zoom_to(1)
+        self.wait(lambda: not t.motion.active)
         e.seek(25)
         e.mark(True)
         e.seek(50)
@@ -1212,7 +1391,9 @@ class DesktopTests(QtTests):
         QTest.keyClick(t, Qt.Key_Delete)
         self.assertEqual(e.cuts.kept(), [(31, 40), (75, 100)])
         QTest.keyClick(t, Qt.Key_Equal)
+        self.wait(lambda: not t.motion.active)
         self.assertEqual(t.zoom, 2)
+        e.tabs["Crop"].click()
         e.crop_fields[2].setFocus()
         QTest.keyClick(e.crop_fields[2], Qt.Key_I)
         self.assertEqual(e.cuts.kept(), [(31, 40), (75, 100)])
@@ -1330,7 +1511,8 @@ class DesktopTests(QtTests):
         self.wait(lambda: not self.e.loading)
         self.assertTrue(proxy.samefile(self.e.player.source().toLocalFile()))
         self.assertFalse(self.w.notification.isVisible())
-        self.w.open_file(self.silent)
+        with patch.object(QMessageBox, "question", return_value=QMessageBox.Discard):
+            self.w.open_file(self.silent)
         self.wait(lambda: self.w.task is None and not self.e.loading)
         self.assertFalse(proxy.exists())
         self.assertFalse(self.w.settings.audio.isEnabled())

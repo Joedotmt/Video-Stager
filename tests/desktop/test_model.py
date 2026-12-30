@@ -1,7 +1,7 @@
 import unittest
 from itertools import product
 
-from video_compressor.model import AudioTrack, Crop, Cuts, Geometry, Source, Segment, parse_time, timecode
+from video_compressor.model import AudioTrack, Crop, Cuts, Geometry, PreviewFrames, Source, Segment, parse_time, timecode
 from video_compressor.encoder import command, expression, metadata, mp4_overhead, plan, tempo
 
 
@@ -12,6 +12,32 @@ class MarkTests(unittest.TestCase):
     def marks(self, *points):
         for p in points:
             self.cuts.mark(abs(p), p > 0)
+
+    def test_preview_maps_gaps_splits_and_partial_last_frame(self):
+        source = Source(160, 120, 25, 3.99, 1, (), "h264")
+        self.marks(10, -20, 40, -60)
+        self.cuts.split(14)
+        preview = PreviewFrames(source, self.cuts)
+        self.assertEqual(preview.ends, [4, 10, 30])
+        self.assertEqual(self.cuts.kept(), [(10, 20), (40, 60)])
+        self.assertEqual(preview.next_kept(20), 40)
+        self.assertIsNone(preview.next_kept(60))
+        self.assertEqual(preview.display_frame(35), 10)
+        self.assertEqual(preview.source_frame(10), 40)
+        self.assertEqual(preview.source_frame(30), 60)
+        self.assertEqual(preview.source_frame(-1), 10)
+        self.cuts.remove = True
+        preview = PreviewFrames(source, self.cuts)
+        self.assertEqual(preview.ends, [10, 30, 70])
+        self.assertAlmostEqual(preview.duration, 2.79)
+        for frame in range(preview.frames + 1):
+            self.assertEqual(preview.display_frame(preview.source_frame(frame)), frame)
+        self.cuts.ranges = [Segment(0, 100)]
+        preview = PreviewFrames(source, self.cuts)
+        self.assertEqual(preview.frames, 0)
+        self.assertIsNone(preview.source_frame(0))
+        with self.assertRaises(ValueError):
+            self.cuts.kept()
 
     def test_inferred_edges_and_independent_selection(self):
         self.marks(10, -20, -5, 30)

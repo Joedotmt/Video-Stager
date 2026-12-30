@@ -33,6 +33,11 @@ class Device:
     selector: str
     codecs: tuple[str, ...] = ()
     failures: tuple[str, ...] = ()
+    details: str = ""
+
+    @property
+    def description(self):
+        return f"{self.label} ({self.details})" if self.details else self.label
 
     @property
     def input_options(self):
@@ -108,7 +113,7 @@ def _linux_devices():
             except (OSError, subprocess.TimeoutExpired):
                 pass
         label = label or {"0x1002": "AMD", "0x8086": "Intel"}.get(vendor, "GPU")
-        yield Device(f"vaapi:{slot}:{vendor}:{model}", f"{label} · VA-API · {node.name}", "vaapi", str(node))
+        yield Device(f"vaapi:{slot}:{vendor}:{model}", label, "vaapi", str(node), details=f"VA-API, {node.name}")
 
 
 def _windows_devices(program, stopped):
@@ -134,12 +139,12 @@ def _windows_devices(program, stopped):
             # A build without adapter descriptions can still test the default.
             if not index:
                 for backend, name in backends.values():
-                    yield Device(f"{backend}:0", f"{name} · Default adapter", backend, "0")
+                    yield Device(f"{backend}:0", name, backend, "0", details="Default adapter")
             return
         vendor, label = adapter.groups()
         if vendor.lower() in backends:
             backend, name = backends[vendor.lower()]
-            yield Device(f"{backend}:{index}", f"{label} · {name} · Adapter {index}", backend, str(index))
+            yield Device(f"{backend}:{index}", label, backend, str(index), details=f"{name}, Adapter {index}")
 
 
 def _nvidia_devices():
@@ -155,7 +160,7 @@ def _nvidia_devices():
             uuid, _, name = line.partition(",")
             uuid, name = uuid.strip(), name.strip()
             if uuid.startswith("GPU-") and name:
-                yield Device(uuid, f"{name} · NVENC · {uuid[4:12]}", "nvenc", uuid)
+                yield Device(uuid, name, "nvenc", uuid, details=f"NVENC, {uuid[4:12]}")
 
 
 def candidates(program=None, stopped=None, selected=""):
@@ -173,7 +178,7 @@ def candidates(program=None, stopped=None, selected=""):
     nvidia = list(_nvidia_devices())
     yield from nvidia
     if not nvidia or selected == "nvenc:auto":
-        yield Device("nvenc:auto", "NVIDIA NVENC · Automatic", "nvenc", "")
+        yield Device("nvenc:auto", "NVIDIA NVENC", "nvenc", "", details="Automatic")
 
 
 def probe_device(program, device, stopped=None):
@@ -193,9 +198,9 @@ def probe_device(program, device, stopped=None):
             else:
                 reason = (result.stderr or "").strip().splitlines()
                 error = reason[0][:300] if reason else f"FFmpeg exited with code {result.returncode}."
-                failures.append(f"{CODECS[codec]} — {error}")
+                failures.append(f"{CODECS[codec]}\n{error}")
         except subprocess.TimeoutExpired:
-            failures.append(f"{CODECS[codec]} — Test timed out.")
+            failures.append(f"{CODECS[codec]}\nTest timed out.")
     return replace(device, codecs=tuple(supported), failures=tuple(failures))
 
 

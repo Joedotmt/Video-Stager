@@ -1,20 +1,30 @@
 """Trim and crop workspace, transport and keyboard commands."""
-from PySide6.QtCore import QEvent, QTimer, QUrl, Qt, Signal
+from PySide6.QtCore import QEvent, QSignalBlocker, QSize, QTimer, QUrl, Qt, Signal
+from PySide6.QtGui import QFont
 from PySide6.QtMultimedia import QMediaPlayer, QVideoFrame, QVideoSink
 from PySide6.QtWidgets import (QApplication, QButtonGroup, QCheckBox, QComboBox, QFrame,
-                               QHBoxLayout, QLabel, QLineEdit, QSizePolicy, QSlider, QVBoxLayout, QWidget)
+                               QLabel, QLineEdit, QPushButton, QSizePolicy, QSlider, QVBoxLayout, QWidget)
 
 from .encoder import expression, number
-from .model import Crop, Cuts, Geometry, clamp, parse_time, timecode
+from .model import Crop, Cuts, Geometry, PreviewFrames, clamp, parse_time, timecode
 from .playback import PreviewAudio
 from .preview import Canvas
 from .shortcuts import Bindings
-from .timeline import Timeline
-from .widgets import ComboBox, button, field, row, transport_icon
+from .timeline import SeekSlider, Timeline
+from .widgets import ComboBox, button, field, row, time_font, transport_icon
+
+
+WORKFLOWS = {
+    "Timeline": "M2 5h7v5H2z M15 5h7v5h-7z M2 13h7v5H2z M15 13h5v5h-5z M9 2h6l-2 3v17h-2V5z",
+    "Crop": "M5 2h3v14h14v3H5z M2 5h2v3H2z M9 5h10v10h-3V8H9z M16 20h3v2h-3z",
+    "Scale": "M13 3h8v8h-2.5V7.3L14 12l-2-2 4.7-4.5H13z M3 13h2.5v3.7L10 12l2 2-4.7 4.5H11V21H3z",
+    "Export": "M10.5 15V7.6L7.7 10.4 6 8.7l6-6 6 6-1.7 1.7-2.8-2.8V15z M3 14h2.5v4.5h13V14H21v7H3z",
+}
 
 
 class Editor(QWidget):
     changed = Signal()
+    workflow_changed = Signal(str)
     notice = Signal(str)
     make_preview = Signal()
 
@@ -42,38 +52,76 @@ class Editor(QWidget):
         layout = QVBoxLayout(self)
         layout.setContentsMargins(0, 0, 0, 0)
         layout.setSpacing(0)
-        self.preview_row = QHBoxLayout()
-        preview = QVBoxLayout()
-        preview.addWidget(self.tools())
+        self.workflow = "Timeline"
+        self.before_export = None
+        self.zoom_controls = self.tools()
         self.build_strip()
-        preview.addWidget(self.canvas, 1)
-        self.preview_row.addLayout(preview, 1)
-        layout.addLayout(self.preview_row, 1)
+        layout.addWidget(self.canvas, 1)
+        self.scrubber = SeekSlider()
+        self.scrubber.sliderMoved.connect(lambda frame: self.seek_display(frame, False))
+        self.scrubber.sliderReleased.connect(self.finish_scrub)
+        self.scrubber.valueChanged.connect(self.scrub_input)
+        self.tracks = QFrame(objectName="tracks")
+        tracks = QVBoxLayout(self.tracks)
+        tracks.setContentsMargins(0, 0, 0, 0)
+        tracks.setSpacing(0)
+        tracks.addWidget(self.scrubber)
+        tracks.addWidget(self.timeline)
+        self.build_trim(tracks)
+        self.scrubber.hide()
+        self.canvas.setMinimumWidth(self.trim_bar.minimumWidth())
+        self.canvas.setMinimumHeight(190 + self.zoom_controls.sizeHint().height() + 141 + self.trim_bar.sizeHint().height())
+        self.canvas.set_panels(self.zoom_controls, self.tracks)
         layout.addWidget(self.transport())
-        layout.addWidget(self.timeline)
-        self.build_trim(layout)
         self.player.playbackStateChanged.connect(self.play_state)
         self.player.errorOccurred.connect(self.preview_error)
         self.player.mediaStatusChanged.connect(self.media_status)
         QApplication.instance().installEventFilter(self)
 
-    def tools(self):
+    def navigation(self, go_home, resume):
         group = QButtonGroup(self)
-        self.tools_by_name = {}
-        for name in ("Crop", "Scale", "Hand"):
-            btn = button(name, lambda checked, tool=name: self.tool(tool), binding=name.lower())
-            btn.setCheckable(True)
-            group.addButton(btn)
-            self.tools_by_name[name] = btn
+        self.tabs = {}
+        shapes = {"Home": "M12 2 1 11h3v10h6v-7h4v7h6V11h3z", **WORKFLOWS}
+        for i, (name, shape) in enumerate(shapes.items()):
+            tab = QPushButton(name, checkable=True, objectName="workflow")
+            tab.setIcon(transport_icon(shape))
+            tab.setIconSize(QSize(16, 16))
+            tab.setMinimumSize(104, 32)
+            tab.setCursor(Qt.PointingHandCursor)
+            group.addButton(tab)
+            if name == "Home":
+                self.home = tab
+                tab.setChecked(True)
+                tab.clicked.connect(go_home)
+            else:
+                tab.setToolTip(f"{name} (Ctrl+{i})")
+                tab.clicked.connect(lambda checked, page=name: resume(page))
+                self.tabs[name] = tab
+        return row(None, self.home, *self.tabs.values(), None, name="workflows", margin=6, spacing=5)
+
+    def tools(self):
         self.zoom = field("Preview zoom percent", 72)
+        zoom_font = time_font()
+        zoom_font.setHintingPreference(QFont.PreferFullHinting)
+        self.zoom.setFont(zoom_font)
+        self.zoom.setFixedWidth(max(72, self.zoom.fontMetrics().horizontalAdvance("6400.00") + 22))
         self.zoom.editingFinished.connect(self.zoom_input)
-        self.canvas.zoomed.connect(lambda factor: self.zoom.setText(f"{factor * 100:.2f}".rstrip("0").rstrip(".")))
-        return row(*self.tools_by_name.values(), None,
-                   button("−", lambda: self.canvas.zoom(self.canvas.scale / 1.25), "Zoom out"),
-                   self.zoom, "%", button("+", lambda: self.canvas.zoom(self.canvas.scale * 1.25), "Zoom in"),
-                   button("Fit", self.canvas.fit, binding="fit_preview"))
+        self.canvas.zoomed.connect(self.show_zoom)
+        return row(None,
+                   button("−", lambda: self.canvas.zoom_by(.8), "Zoom out"),
+                   self.zoom, "%", button("+", lambda: self.canvas.zoom_by(1.25), "Zoom in"),
+                   button("Fit", self.canvas.fit, binding="fit_preview"), name="bar", margin=6, spacing=5)
+
+    def show_zoom(self, factor):
+        if not (self.zoom.hasFocus() and self.zoom.isModified()):
+            text = f"{factor * 100:.2f}"
+            if text != self.zoom.text():
+                self.zoom.setText(text)
 
     def zoom_input(self):
+        if not self.zoom.isModified():
+            return
+        self.zoom.setModified(False)
         try:
             self.canvas.zoom(number(self.zoom.text(), "Zoom", .01, 6400) / 100)
         except ValueError as exc:
@@ -96,33 +144,77 @@ class Editor(QWidget):
         self.lock = QCheckBox("Keep ratio")
         self.lock.toggled.connect(lambda checked: setattr(self.canvas, "locked", checked))
         x, y, w, h = self.crop_fields
-        self.crop_strip = row("X", x, "Y", y, "W", w, "H", h, self.ratio,
-                              button("Reset", self.reset_crop), name="strip", margin=4)
-        self.scale_strip = row("W", self.scale_fields[0], "H", self.scale_fields[1], self.scale_result,
-                               self.lock, button("Reset", self.reset_scale), name="strip", margin=4)
+        self.crop_strip = row("X", x, "Y", y, "Width", w, "Height", h, self.ratio,
+                              button("Reset", self.reset_crop), name="strip", margin=5)
+        self.scale_strip = row("Width", self.scale_fields[0], "Height", self.scale_fields[1], self.scale_result,
+                               self.lock, button("Reset", self.reset_scale), name="strip", margin=5)
         for widget in self.crop_fields + self.scale_fields:
             widget.setMinimumWidth(45)
-        for strip in [self.crop_strip, self.scale_strip]:
+        for strip in (self.crop_strip, self.scale_strip):
             strip.setParent(self.canvas)
             strip.hide()
-        self.canvas.setMinimumWidth(self.crop_strip.minimumSizeHint().width() + 12)
         self.canvas.selection.connect(self.show_strip)
 
     def show_strip(self, selected):
         self.crop_strip.setVisible(selected and self.canvas.tool == "Crop")
         self.scale_strip.setVisible(selected and self.canvas.tool == "Scale")
 
+    def scrub_input(self, value):
+        if self.source and not self.scrubber.isSliderDown():
+            self.seek_display(value)
+
+    def focus_workflow(self):
+        (self.timeline if self.workflow == "Timeline" else self.canvas).setFocus()
+
+    def show_workflow(self, name, animate=True):
+        changing = self.workflow != name
+        framing = None
+        if changing and animate:
+            if name == "Export":
+                self.before_export = (self.canvas.framing() if self.workflow in ("Crop", "Scale")
+                                      and not self.canvas.automatic else None)
+            elif self.workflow == "Export":
+                if name != "Timeline" and self.before_export:
+                    framing = self.before_export
+                    self.canvas.automatic = False
+                self.before_export = None
+            elif "Timeline" in (self.workflow, name) or not self.canvas.automatic:
+                framing = self.canvas.framing()
+        self.workflow = name
+        self.tabs[name].setChecked(True)
+        timeline = name == "Timeline"
+        editing = name in ("Crop", "Scale")
+        self.timeline.setVisible(timeline)
+        self.trim_bar.setVisible(timeline)
+        self.scrubber.setVisible(not timeline)
+        self.canvas.strip = {"Crop": self.crop_strip, "Scale": self.scale_strip}.get(name)
+        self.canvas.tool = name if editing else "Hand"
+        self.canvas.select(editing)
+        self.sync_preview()
+        self.canvas.position_panels()
+        self.workflow_changed.emit(name)
+        if framing is not None:
+            self.canvas.reframe(framing)
+        elif changing or not animate:
+            self.canvas.fit(animate=animate and changing)
+        self.focus_workflow()
+
     def tool(self, tool):
-        self.canvas.tool = tool
-        self.tools_by_name[tool].setChecked(True)
-        self.canvas.strip = self.crop_strip if tool == "Crop" else self.scale_strip
-        self.canvas.select(True)
+        if tool != "Hand":
+            self.show_workflow(tool)
+            return
+        if self.workflow in ("Crop", "Scale"):
+            self.canvas.tool = self.workflow if self.canvas.tool == "Hand" else "Hand"
+            self.canvas.select(self.canvas.tool != "Hand")
         self.canvas.setFocus()
 
     def transport(self):
         self.position = field("Playhead time", 118)
         self.position.editingFinished.connect(self.time_input)
         self.duration = QLabel()
+        self.position.setFont(time_font())
+        self.duration.setFont(time_font())
+        self.position.setFixedWidth(max(118, self.position.fontMetrics().horizontalAdvance("00:00:00.000") + 22))
         self.play_button = button("", self.play, "Play or pause", binding="play")
         self.play_icon = transport_icon("M8 5l11 7-11 7z")
         self.pause_icon = transport_icon("M6 5h4v14H6z M14 5h4v14h-4z")
@@ -148,17 +240,23 @@ class Editor(QWidget):
         self.set_volume(self.volume.value())
         self.proxy = button("Create preview", lambda: self.make_preview.emit(),
                             "Create a temporary, easier to seek copy. Export always uses the source.")
-        return row(self.position, self.duration, None, back, self.play_button, forward, None,
-                   self.proxy, self.mute, self.volume)
+        self.time_controls = row(self.position, self.duration, self.proxy, None, name="time", margin=0)
+        right = row(None, self.mute, self.volume, name="view", margin=0)
+        bar = row(self.time_controls, back, self.play_button, forward, right, name="playback", margin=7)
+        bar.layout().setStretch(0, 1)
+        bar.layout().setStretch(4, 1)
+        return bar
 
     def build_trim(self, layout):
         self.label = QLabel()
         self.label.hide()
         self.boundaries = [field(f"Selected segment {k}", 115) for k in ("In", "Out")]
         for i, widget in enumerate(self.boundaries):
-            widget.setMinimumWidth(92)
+            widget.setFont(time_font())
+            widget.setFixedWidth(max(115, widget.fontMetrics().horizontalAdvance("00:00:00.000") + 22))
             widget.editingFinished.connect(lambda index=i: self.boundary_input(index))
         self.length = QLabel(objectName="muted")
+        self.length.setFont(time_font())
         self.length.hide()
         self.length.setToolTip("Selected segment duration")
         delete = button("", self.delete, binding="delete")
@@ -174,22 +272,21 @@ class Editor(QWidget):
         self.mode.currentIndexChanged.connect(self.mode_changed)
         self.kept_only = QCheckBox("Skip cuts")
         self.kept_only.setToolTip("Play only the parts that will appear in the export.")
-        divider = QFrame(objectName="divider")
-        divider.setFixedSize(1, 20)
+        self.divider = QFrame(objectName="divider")
+        self.divider.setFixedSize(1, 20)
         self.mark_in = button("Set In", lambda: self.mark(True), binding="mark_in")
         self.mark_out = button("Set Out", lambda: self.mark(False), binding="mark_out")
         self.trim_bar = row(self.mark_in, self.mark_out,
                             button("Split", self.split, binding="split"),
                             button("Reset", self.reset_trim, "Clear trim points"),
-                            divider, self.mode, self.kept_only, None, self.inspector, None,
+                            self.divider, self.mode, self.kept_only, None, self.inspector, None,
                             button("−", lambda: self.zoom_timeline(.5), binding="zoom_out"),
                             button("+", lambda: self.zoom_timeline(2), binding="zoom_in"),
                             button("Fit", lambda: self.timeline.zoom_to(1), binding="fit_timeline"),
                             name="trimBar", spacing=3)
         self.trim_bar.setSizePolicy(QSizePolicy.Ignored, QSizePolicy.Fixed)
         layout.addWidget(self.trim_bar)
-        # Measure the compact layout with both time fields present. This also
-        # protects them from overlapping when the sidebar is collapsed.
+        # Measure the compact layout with both time fields present.
         self.trim_bar.setMinimumWidth(self.trim_bar.minimumSizeHint().width())
 
     def resizeEvent(self, event):
@@ -205,6 +302,7 @@ class Editor(QWidget):
         self.length.setVisible(room >= 290)
 
     def load(self, path, source):
+        self.before_export = None
         self.source = source
         self.clear_errors("Trim", self.boundaries)
         self.canvas.space = False
@@ -216,11 +314,10 @@ class Editor(QWidget):
         self.kept_only.setChecked(False)
         self.lock.setChecked(False)
         self.ratio.setCurrentIndex(0)
-        self.tool("Crop")
-        self.duration.setText("/ " + timecode(source.duration))
+        self.update_cuts()
+        self.show_workflow("Timeline", animate=False)
         self.set_head(0)
         self.sync_size()
-        self.update_cuts()
         self.set_media(path)
 
     def set_media(self, path):
@@ -238,16 +335,6 @@ class Editor(QWidget):
         self.player.setSource(QUrl())
         self.timeline.clear_audio()
 
-    def unload(self):
-        self.source = None
-        self.stop_media()
-        self.timeline.source = self.timeline.path = None
-        self.timeline.cuts = self.cuts = None
-        self.canvas.model = self.model = None
-        self.canvas.frame = QVideoFrame()
-        self.canvas.space = False
-        self.timeline.drag = self.canvas.drag = None
-
     def media_status(self, status):
         if status == QMediaPlayer.LoadedMedia and self.loading:
             self.loading = False
@@ -255,7 +342,7 @@ class Editor(QWidget):
             self.player.pause()
             self.send_seek()
         elif status == QMediaPlayer.EndOfMedia and self.source:
-            self.set_head(self.source.frames)
+            self.set_head(self.kept.source_frame(self.kept.frames) if self.trimmed and self.kept.frames else self.source.frames)
 
     def preview_error(self, error, message):
         if not self.source:
@@ -284,23 +371,73 @@ class Editor(QWidget):
     def play_state(self):
         self.play_button.setIcon(self.pause_icon if self.player.isPlaying() else self.play_icon)
 
+    @property
+    def trimmed(self):
+        return self.workflow != "Timeline" and bool(self.cuts.ranges)
+
+    def sync_preview(self):
+        # The timeline always addresses the source. All other tabs show the
+        # joined output, including one full-length segment before any edits.
+        source = self.source if self.workflow == "Timeline" else self.kept
+        self.duration.setText("/ " + timecode(source.duration))
+        self.scrubber.set_segments(self.kept.ends)
+        self.play_button.setEnabled(bool(source.frames))
+        if not source.frames:
+            self.player.pause()
+            self.canvas.frame = QVideoFrame()
+            self.canvas.message = "No segments to preview"
+            self.canvas.update_video()
+        elif self.trimmed:
+            head = self.timeline.playhead
+            target = self.kept.next_kept(head)
+            if target is None:
+                target = self.kept.source_frame(0)
+            if target != head:
+                self.set_head(target)
+                self.send_seek()
+                return
+        elif self.canvas.message == "No segments to preview":
+            self.canvas.message = ""
+            self.send_seek()
+        self.update_clock()
+
+    def display_frame(self):
+        head = self.timeline.playhead
+        return self.kept.display_frame(head) if self.trimmed else head
+
+    def update_clock(self, *, force=False):
+        frame = self.display_frame()
+        if self.workflow != "Timeline" and not self.scrubber.isSliderDown():
+            with QSignalBlocker(self.scrubber):
+                self.scrubber.setValue(frame)
+        if force or not self.position.hasFocus():
+            duration = self.kept.duration if self.trimmed else self.source.duration
+            self.position.setText(timecode(min(frame / self.source.fps, duration)))
+
+    def seek_display(self, frame, final=True):
+        if self.trimmed:
+            frame = self.kept.source_frame(frame)
+        if frame is not None:
+            self.seek(frame, final)
+
     def set_head(self, frame):
-        self.timeline.playhead = clamp(frame, 0, self.source.frames)
+        self.timeline.set_playhead(clamp(frame, 0, self.source.frames))
         if self.timeline.drag not in ("segment", "in", "out"):
-            index = next((i for i, segment in enumerate(self.cuts.ranges)
-                          if segment.start <= self.timeline.playhead < segment.end), None)
+            index = self.cuts.index_at(self.timeline.playhead)
             if index != self.cuts.selected:
                 self.cuts.selected = index
                 if "Trim" in self.errors:
                     self.changed.emit()
                 self.update_inspector()
-        if not self.position.hasFocus():
-            self.position.setText(timecode(self.source.seconds(self.timeline.playhead)))
-        self.timeline.update()
+                self.timeline.update()
+        self.update_clock()
 
     def send_seek(self):
         self.seek_timer.stop()
-        seconds = self.source.seconds(self.timeline.playhead)
+        frame = self.timeline.playhead
+        if self.trimmed and self.kept.frames:
+            frame = min(frame, self.kept.ranges[-1][1] - 1)
+        seconds = self.source.seconds(frame)
         # A seek on the exact boundary can display the previous frame. Seek
         # just inside the requested frame while keeping edit times exact.
         ms = int(seconds * 1000) + (1 if 0 < seconds < self.source.duration else 0)
@@ -320,52 +457,68 @@ class Editor(QWidget):
             self.send_seek()
 
     def step(self, delta):
-        self.seek(self.timeline.playhead + delta)
+        self.seek_display(self.display_frame() + delta)
 
     def time_input(self):
+        # Hiding a focused panel can briefly move focus through the clock.
+        # Its old source time is not a user seek into the joined preview.
+        if not self.position.isModified():
+            self.update_clock(force=True)
+            return
         try:
-            self.seek(self.source.index(parse_time(self.position.text())))
+            seconds = parse_time(self.position.text())
+            frame = self.source.index(seconds)
+            if self.trimmed and seconds >= self.kept.duration:
+                frame = self.kept.frames
+            self.seek_display(frame)
         except ValueError as exc:
             self.notice.emit(str(exc))
-        self.position.setText(timecode(self.source.seconds(self.timeline.playhead)))
+        self.update_clock(force=True)
 
     def play(self):
         if self.player.isPlaying():
             self.player.pause()
             return
-        if self.kept_only.isChecked():
-            if not self.kept:
+        if self.trimmed or self.kept_only.isChecked():
+            if not self.kept.frames:
                 self.notice.emit("Keep at least one segment to preview.")
                 return
-            frame = self.timeline.playhead
-            if not any(a <= frame < b for a, b in self.kept):
-                self.seek(next((a for a, _ in self.kept if a > frame), self.kept[0][0]))
+            frame = self.kept.next_kept(self.timeline.playhead)
+            if frame != self.timeline.playhead:
+                self.seek(frame if frame is not None else self.kept.source_frame(0))
         elif self.timeline.playhead == self.source.frames:
             self.seek(0)
-        if self.seek_timer.isActive():
-            self.send_seek()
-        if self.audio.tracks:
+        # Adding the first audio output can restart decoding mid-stream.
+        # Re-seek once after attaching it so playback starts on the playhead.
+        attaching = bool(self.audio.tracks) and not self.player.audioOutput()
+        if attaching:
             self.audio.attach_output(self.player)
+        if attaching or self.seek_timer.isActive():
+            self.send_seek()
         self.player.play()
 
     def frame_changed(self, video):
-        if not self.source:
-            return
-        self.canvas.present(video)
-        if not video.isValid() or not self.player.isPlaying():
+        if not self.source or not video.isValid():
             return
         # Keep the mark shortcuts on the presented frame, including at high frame rates.
         seconds = video.startTime() / 1e6 if video.startTime() >= 0 else self.player.position() / 1000
         frame = self.source.index(seconds)
-        if frame != self.timeline.playhead:
+        playing = self.player.isPlaying()
+        if self.trimmed or (playing and self.kept_only.isChecked()):
+            following = self.kept.next_kept(frame)
+            if following != frame:
+                if playing:
+                    if following is None:
+                        self.player.pause()
+                        if self.kept.frames:
+                            self.set_head(self.kept.ranges[-1][1])
+                    elif following != self.timeline.playhead:
+                        self.set_head(following)
+                        self.send_seek()
+                return
+        self.canvas.present(video)
+        if playing and frame != self.timeline.playhead:
             self.set_head(frame)
-        if self.kept_only.isChecked() and not any(a <= frame < b for a, b in self.kept):
-            following = next((a for a, _ in self.kept if a > frame), None)
-            if following is None:
-                self.player.pause()
-            else:
-                self.set_head(following)
-                self.send_seek()
 
     def invalid(self, group, widget, error):
         widget.setStyleSheet("border: 1px solid #e97878")
@@ -478,11 +631,10 @@ class Editor(QWidget):
 
     def update_cuts(self):
         self.update_inspector()
-        try:
-            self.kept = self.cuts.kept()
-        except ValueError:
-            # Export validation reports an empty selection.
-            self.kept = []
+        visible = bool(self.cuts.ranges) or self.cuts.remove or self.kept_only.isChecked()
+        for control in (self.mode, self.kept_only, self.divider):
+            control.setVisible(visible)
+        self.kept = PreviewFrames(self.source, self.cuts)
         self.timeline.update()
         self.changed.emit()
 
@@ -511,7 +663,7 @@ class Editor(QWidget):
         self.update_cuts()
 
     def zoom_timeline(self, factor):
-        self.timeline.zoom_to(self.timeline.zoom * factor)
+        self.timeline.zoom_to(self.timeline.target_zoom * factor)
 
     def eventFilter(self, obj, event):
         if event.type() == QEvent.WindowDeactivate and obj is self.window():
@@ -536,6 +688,9 @@ class Editor(QWidget):
         if event.key() == Qt.Key_Space and focus in self.timeline.audio_rows:
             return False
         action = self.bindings.match(event)
+        if not action and event.modifiers() == Qt.ControlModifier and Qt.Key_1 <= event.key() <= Qt.Key_4:
+            self.show_workflow(list(WORKFLOWS)[event.key() - Qt.Key_1])
+            return True
         if action == "play":
             if not event.isAutoRepeat():
                 self.pan_key = event.key()
@@ -559,8 +714,7 @@ class Editor(QWidget):
                 n = 10 if fast else 1
                 self.canvas.nudge(dx * n, dy * n)
             elif dx and not isinstance(focus, QSlider):
-                seconds = self.source.seconds(self.timeline.playhead)
-                self.seek(self.source.index(seconds + dx * (5 if fast else 1)))
+                self.seek_display(self.display_frame() + round(self.source.fps * dx * (5 if fast else 1)))
             else:
                 return False
             return True
@@ -571,8 +725,10 @@ class Editor(QWidget):
                    "fit_timeline": lambda: self.timeline.zoom_to(1),
                    "hand": lambda: self.tool("Hand"), "crop": lambda: self.tool("Crop"),
                    "scale": lambda: self.tool("Scale"), "fit_preview": self.canvas.fit,
-                   "start": lambda: self.seek(0), "end": lambda: self.seek(self.source.frames)}
+                   "start": lambda: self.seek_display(0), "end": lambda: self.seek_display(self.source.frames)}
         if action in actions:
+            if action in ("mark_in", "mark_out", "split", "delete", "zoom_in", "zoom_out", "fit_timeline") and self.workflow != "Timeline":
+                self.show_workflow("Timeline")
             actions[action]()
             return True
         return False

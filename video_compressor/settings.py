@@ -1,4 +1,4 @@
-"""Export controls for the sidebar beside the video preview."""
+"""Compression controls for the export panel."""
 from PySide6.QtCore import QSignalBlocker, Qt, Signal
 from PySide6.QtWidgets import (QCheckBox, QFrame, QGridLayout, QHBoxLayout,
                                QLabel, QSizePolicy, QToolButton, QVBoxLayout, QWidget)
@@ -128,6 +128,8 @@ class Settings(QWidget):
             self.advanced.setArrowType(Qt.DownArrow if opened else Qt.RightArrow)
             reset.setVisible(opened)
             body.setVisible(opened)
+            layout.activate()
+            self.layout().invalidate()
 
         self.advanced.toggled.connect(expand)
         expand(False)

@@ -1,6 +1,6 @@
 """Common compact controls and the dark workspace palette."""
 from PySide6.QtCore import QPointF, Qt
-from PySide6.QtGui import QColor, QIcon, QPainter, QPalette, QPen, QPixmap, QPolygonF
+from PySide6.QtGui import QColor, QFontDatabase, QIcon, QPainter, QPalette, QPen, QPixmap, QPolygonF
 from PySide6.QtSvg import QSvgRenderer
 from PySide6.QtWidgets import (QApplication, QComboBox, QFrame, QHBoxLayout, QLabel,
                                QLineEdit, QListView, QPushButton, QSizePolicy)
@@ -44,6 +44,10 @@ def button(text, action, tip="", *, binding=None):
         widget.setProperty("binding", binding)
     widget.setToolTip(tip)
     return widget
+
+
+def time_font():
+    return QFontDatabase.systemFont(QFontDatabase.FixedFont)
 
 
 def field(name, width=92):
@@ -111,7 +115,10 @@ def apply_theme(app: QApplication):
                               border-radius:3px; padding:3px; text-align:left;}
         QToolButton#advanced:hover {background:#333;}
         QToolButton#advanced:focus {border-color:#5681ff;}
-        QScrollArea#sidebar {background:#1b1b1b; border-left:1px solid #111;}
+        QFrame#exportPanel {background:#1b1b1b; border:1px solid #555; border-radius:4px;}
+        QFrame#exportTitle {background:#292929; border-bottom:1px solid #111;}
+        QScrollArea#sidebar {background:#1b1b1b; border:none;}
+        QFrame#exportPanel QPushButton#primary {padding:5px 9px;}
         QPushButton#windowControl {background:transparent; border-color:transparent; padding:0;}
         QPushButton#windowControl:hover {background:#444;}
         QPushButton#windowControl:pressed {background:#323232;}
@@ -125,13 +132,16 @@ def apply_theme(app: QApplication):
         QLineEdit, QComboBox {background:#2c2c2c; padding:2px 6px;}
         QLineEdit:hover, QComboBox:hover {border-color:#6d6d6d;}
         QPushButton:focus, QLineEdit:focus, QComboBox:focus {border-color:#5681ff;}
-        QToolButton#sidebarToggle {background:#252525; border:none; border-left:1px solid #111; padding:0;}
-        QToolButton#sidebarToggle:hover, QToolButton#sidebarToggle:focus {background:#404040;}
-        QToolButton#sidebarToggle:pressed {background:#333;}
-        QPushButton#appMenu, QPushButton#home {padding:2px 6px;}
+        QPushButton#appMenu {padding:2px 6px;}
         QPushButton#appMenu::menu-indicator {image:none; width:0;}
-        QFrame#trimBar {border-top:1px solid #111;}
+        QFrame#tracks {background:#1b1b1b; border:none;}
+        QFrame#trimBar, QFrame#playback {border:none;}
         QFrame#trimBar QPushButton {padding:2px 6px;}
+        QFrame#workflows {background:#222;
+                          border-bottom-left-radius:9px; border-bottom-right-radius:9px;}
+        QPushButton#workflow {padding:5px 10px;}
+        QPushButton#workflow:checked {background:#2c2c2c; border-color:#5681ff; color:#fff;}
+        QSlider#scrubber {margin:0 12px;}
         ComboBox {background:#323232; padding:2px 6px 2px 8px; border-radius:4px;}
         ComboBox::drop-down {width:24px; border:none;}
         ComboBox::down-arrow {image:none;}

@@ -1,12 +1,76 @@
-"""One painted timeline with a frame-based playhead and a resizable navigator."""
+"""Source timeline and joined preview scrubber."""
 import math
 
-from PySide6.QtCore import QLine, QPointF, QRectF, QSignalBlocker, QSize, Qt, Signal
+from PySide6.QtCore import QEasingCurve, QPointF, QRectF, QSignalBlocker, QSize, Qt, Signal
 from PySide6.QtGui import QColor, QPainter, QPen, QPixmap, QPolygonF
-from PySide6.QtWidgets import QCheckBox, QScrollBar, QWidget
+from PySide6.QtWidgets import QCheckBox, QScrollBar, QSlider, QWidget
 
 from .model import clamp, nearest, timecode
+from .motion import ViewMotion
 from .waveform import Waveform
+from .widgets import time_font
+
+
+class SeekSlider(QSlider):
+    """Seek in the joined output, drawing a separate block for each retained piece."""
+
+    def __init__(self):
+        super().__init__(Qt.Horizontal, objectName="scrubber")
+        self.ends = ()
+        self.setAccessibleName("Seek video")
+        self.setFixedHeight(42)
+        self.setCursor(Qt.PointingHandCursor)
+
+    def set_segments(self, ends):
+        self.ends = ends
+        with QSignalBlocker(self):
+            self.setRange(0, ends[-1] if ends else 0)
+        self.setEnabled(bool(ends))
+        self.update()
+
+    def paintEvent(self, event):
+        if not self.ends:
+            return super().paintEvent(event)
+        with QPainter(self) as p:
+            unit = (self.width() - 36) / self.maximum()
+            offset = 0
+            frame = min(self.value(), self.maximum() - 1)
+            for i, end in enumerate(self.ends, 1):
+                length = end - offset
+                box = QRectF(18 + unit * offset, 9, max(1, unit * length - 2), 26)
+                active = offset <= frame < end
+                p.setPen(QColor("#b7cdff" if active else "#88919c"))
+                p.setBrush(QColor("#345a92" if active else "#373a40"))
+                p.drawRect(box)
+                if box.width() >= 32:
+                    p.setPen(QColor("#ecf3ff"))
+                    label = f"Segment {i}" if box.width() >= 108 else str(i)
+                    p.drawText(box.adjusted(10, 0, -4, 0), Qt.AlignVCenter, label)
+                offset = end
+            x = 18 + self.value() * unit
+            p.setPen(Qt.NoPen)
+            p.setBrush(QColor("#73b6ff"))
+            p.drawRect(QRectF(x - 1, 5, 2, 34))
+            p.drawRect(QRectF(x - 4, 4, 8, 5))
+
+    def scrub(self, event):
+        width = max(1, self.width() - 36)
+        self.setSliderPosition(round(self.maximum() * (event.position().x() - 18) / width))
+
+    def mousePressEvent(self, event):
+        if event.button() == Qt.LeftButton:
+            self.setFocus()
+            self.setSliderDown(True)
+            self.scrub(event)
+
+    def mouseMoveEvent(self, event):
+        if self.isSliderDown():
+            self.scrub(event)
+
+    def mouseReleaseEvent(self, event):
+        if self.isSliderDown():
+            self.scrub(event)
+            self.setSliderDown(False)
 
 
 class AudioRow(QCheckBox):
@@ -69,18 +133,22 @@ class Timeline(QWidget):
         self.setFocusPolicy(Qt.StrongFocus)
         self.setMouseTracking(True)
         self.setAccessibleName("Video timeline")
-        self.setToolTip("Drag the ruler or waveform to scrub. Drag video segments to move them. Middle-drag to pan. "
-                        "Alt+wheel to zoom. Drag the ends of the bar below to resize the view.")
         self.source = None
         self.drag = None
         self.playhead = 0
+        self.motion = ViewMotion(self, QEasingCurve.OutCubic)
+        self.motion.changed.connect(self.interpolate_view)
+        self.zoom = self.target_zoom = 1.0
+        self.offset = self.target_offset = 0.0
 
     def reset(self, source, cuts, path=None):
         self.clear_audio()
         self.source, self.cuts = source, cuts
         self.playhead = 0
         self.drag = None
-        self.zoom, self.offset = 1, 0
+        self.motion.stop()
+        self.zoom = self.target_zoom = 1.0
+        self.offset = self.target_offset = 0.0
         self.path = path
         self.gutter = 56
         for track in source.audio_tracks:
@@ -148,6 +216,9 @@ class Timeline(QWidget):
         row_height = max(21 if compact else 27, self.fontMetrics().height() + self.gap)
         visible = min(count, max(1, space // row_height))
         self.audio_height = space // max(visible, 1) - self.gap if count else 0
+        # A peak is one byte. Reuse its pixel height across tracks and zoom frames.
+        half = self.audio_height // 2 - 2
+        self.peak_heights = [max(1, round(peak * half / 255)) for peak in range(256)]
         self.track_scroll.setRange(0, count - visible)
         self.track_scroll.setPageStep(visible)
         self.track_scroll.setVisible(count > visible)
@@ -181,9 +252,44 @@ class Timeline(QWidget):
     def at(self, x):
         return self.source.index((x - self.gutter + self.offset) / self.pps)
 
-    def pan(self, offset):
-        self.offset = clamp(offset, 0, self.viewport * (self.zoom - 1))
+    def set_playhead(self, frame):
+        previous, self.playhead = self.playhead, frame
+        if self.isVisible() and previous != frame:
+            # Only the two cursor positions change during normal playback.
+            for position in (previous, frame):
+                self.update(round(self.x(position)) - 7, 18, 14, self.track_bottom - 10)
+
+    def interpolate_view(self, t):
+        if t >= 1:
+            self.zoom, self.offset = self.target_zoom, self.target_offset
+        else:
+            z, x = self.from_zoom, self.from_offset
+            # Use equal zoom ratios, then interpolate the offset by the same
+            # change in scale so that the time under the cursor stays fixed.
+            self.zoom = z * (self.target_zoom / z) ** t
+            if abs(self.target_zoom - z) > 1e-8:
+                t = (self.zoom - z) / (self.target_zoom - z)
+            self.offset = x + (self.target_offset - x) * t
         self.update()
+
+    def move_view(self, zoom, offset):
+        offset = clamp(offset, 0, self.viewport * (zoom - 1))
+        if (zoom, offset) == (self.target_zoom, self.target_offset):
+            return
+        self.from_zoom, self.from_offset = self.zoom, self.offset
+        self.target_zoom, self.target_offset = zoom, offset
+        if not self.isVisible() or self.drag in ("track", "ruler", "segment", "in", "out"):
+            self.motion.stop()
+            self.interpolate_view(1)
+            return
+        self.motion.start(60 if self.drag else 160)
+
+    def stop_motion(self):
+        self.motion.stop()
+        self.target_zoom, self.target_offset = self.zoom, self.offset
+
+    def pan(self, offset):
+        self.move_view(self.target_zoom, offset)
 
     def zoom_to(self, zoom, anchor=None, seconds=None):
         if not self.source:
@@ -192,15 +298,21 @@ class Timeline(QWidget):
             anchor = self.viewport / 2
             seconds = self.source.seconds(self.playhead)
         if seconds is None:
-            seconds = (self.offset + anchor) / self.pps
-        self.zoom = clamp(zoom, 1, 4096)
-        self.pan(seconds * self.pps - anchor)
+            seconds = (self.target_offset + anchor) * self.source.duration / (self.viewport * self.target_zoom * .9)
+        zoom = clamp(zoom, 1, 4096)
+        self.move_view(zoom, seconds * self.viewport * zoom * .9 / self.source.duration - anchor)
+
+    def hideEvent(self, event):
+        self.drag = None
+        self.motion.finish()
+        super().hideEvent(event)
 
     def resizeEvent(self, event):
         old_width = event.oldSize().width() - (self.width() - self.viewport)
         self._layout_tracks()
         if self.source and old_width > 0:
-            self.pan(self.offset * self.viewport / old_width)
+            self.stop_motion()
+            self.offset = self.target_offset = clamp(self.offset * self.viewport / old_width, 0, self.viewport * (self.zoom - 1))
 
     def nav(self):
         w = max(38, self.viewport / self.zoom)
@@ -226,14 +338,11 @@ class Timeline(QWidget):
                 wave.setPen(QColor("#46756c"))
                 wave.drawLine(0, mid, ready, mid)
                 wave.setPen(QColor("#73d4b8"))
-                bars = []
                 columns = row.waveform.columns(self.offset, self.pps, width) if row.waveform else ()
                 for x, peak in enumerate(columns):
                     if peak:
-                        height = max(1, round(peak * (mid - 2) / 255))
-                        bars.append(QLine(x, mid - height, x, mid + height))
-                if bars:
-                    wave.drawLines(bars)
+                        height = self.peak_heights[peak]
+                        wave.drawLine(x, mid - height, x, mid + height)
                 if row.finished and not row.waveform.levels[0]:
                     wave.setPen(QColor("#bdbdbd"))
                     wave.drawText(image.rect(), Qt.AlignCenter, "Waveform unavailable")
@@ -252,8 +361,6 @@ class Timeline(QWidget):
             p.setPen(QColor("#afafaf"))
             video_height = self.video_bottom - self.track_top
             p.drawText(0, self.track_top, self.gutter, video_height, Qt.AlignCenter, "Video")
-            if self.audio_rows:
-                p.drawText(0, 0, self.gutter, 28, Qt.AlignCenter, "Include")
             p.setClipRect(self.gutter, 0, self.viewport + 6, self.height())
             p.fillRect(self.gutter, 0, self.viewport + 6, 28, QColor("#222222"))
             self._ruler(p)
@@ -297,7 +404,7 @@ class Timeline(QWidget):
                 p.fillRect(QRectF(x, bar.top() + 3, 2, 8), QColor("#d1d1d1"))
 
     def _ruler(self, p):
-        font = p.font()
+        font = time_font()
         font.setPointSizeF(max(8, font.pointSizeF() - 1))
         p.setFont(font)
         metrics = p.fontMetrics()
@@ -354,11 +461,12 @@ class Timeline(QWidget):
     def mousePressEvent(self, event):
         if not self.source or event.button() not in (Qt.LeftButton, Qt.MiddleButton):
             return
+        self.stop_motion()
         self.setFocus()
         x = event.position().x()
         kind, i = self.hit(event.position())
         if event.button() == Qt.MiddleButton:
-            kind = "pan"
+            kind, i = "pan", None
         elif kind == "nav" and not self.nav().contains(event.position()):
             travel = self.viewport - self.nav().width()
             if travel:
@@ -371,7 +479,7 @@ class Timeline(QWidget):
         self.drag = kind
         if self.scrubbing:
             self.scrub(x)
-        self.start_x, self.start_offset = x, self.offset
+        self.start_x, self.start_offset = x, self.target_offset
         self.start_pps, self.start_nav = self.pps, self.nav()
         self.moved = False
         if i is not None:
@@ -446,9 +554,11 @@ class Timeline(QWidget):
         if not self.source or self.drag:
             return
         delta = event.angleDelta().y() or event.angleDelta().x()
+        if not delta:
+            return
         if event.modifiers() & Qt.AltModifier:
-            self.zoom_to(self.zoom * (1.25 if delta > 0 else .8), event.position().x() - self.gutter)
+            self.zoom_to(self.target_zoom * 1.25 ** (delta / 120), event.position().x() - self.gutter)
         elif event.position().x() < self.gutter and self.track_scroll.isVisible():
             self.track_scroll.wheelEvent(event)
         else:
-            self.pan(self.offset - delta)
+            self.pan(self.target_offset - delta)

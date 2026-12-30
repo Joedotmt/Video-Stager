@@ -1,4 +1,6 @@
 """Application settings, separate from the current video's compression options."""
+from collections import Counter
+
 from PySide6.QtCore import Qt, QUrl
 from PySide6.QtGui import QDesktopServices
 from PySide6.QtWidgets import (QDialog, QFrame, QHeaderView, QLabel, QPlainTextEdit,
@@ -70,9 +72,12 @@ class Preferences(QDialog):
         selected = self.device.currentData() if self.device.count() else self.devices.selected
         self.device.blockSignals(True)
         self.device.clear()
-        self.device.addItem("CPU · Software encoding", "")
+        self.device.addItem("CPU", "")
+        names = Counter(d.label for d in self.devices.available.values())
         for device in self.devices.available.values():
-            self.device.addItem(device.label, device.identity)
+            name = device.description if names[device.label] > 1 else device.label
+            self.device.addItem(name, device.identity)
+            self.device.setItemData(self.device.count() - 1, device.details, Qt.ToolTipRole)
         if selected and selected not in self.devices.available:
             self.device.addItem("Checking saved GPU…" if self.devices.scanning else "Unavailable GPU", selected)
         self.device.setCurrentIndex(self.device.findData(selected))
@@ -89,24 +94,23 @@ class Preferences(QDialog):
         elif identity and not device:
             hint = "This GPU is unavailable. Rescan or choose CPU to export."
         elif device:
-            codecs = " · ".join(CODECS[key] for key in device.codecs)
-            hint = f"{codecs}    —    GPU encoding uses hardware defaults for preset and tune."
+            hint = ", ".join(CODECS[key] for key in device.codecs)
         elif self.devices.error:
-            hint = f"GPU check failed — {self.devices.error}"
+            hint = f"GPU check failed. {self.devices.error}"
         elif not self.devices.available:
             hint = "FFmpeg found no usable GPU encoders. CPU encoding is available."
         else:
-            hint = "H.264 · H.265 · AV1    —    Select a GPU above to use hardware encoding for exports."
+            hint = ", ".join(CODECS.values())
         self.hint.setText(hint)
 
     def show_device_details(self):
         lines = []
         for device in self.devices.tested:
-            lines.append(device.label)
+            lines.append(device.description)
             if device.identity == "nvenc:auto":
                 lines.append("FFmpeg checks for NVENC even when no NVIDIA card is listed.")
             if device.codecs:
-                lines.append("Passed — " + " · ".join(CODECS[key] for key in device.codecs))
+                lines.append("Supported codecs\n" + ", ".join(CODECS[key] for key in device.codecs))
             lines.extend(device.failures)
             lines.append("")
         if self.devices.error:

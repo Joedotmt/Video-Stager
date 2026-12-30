@@ -1,6 +1,9 @@
 """Frame-based edit decisions. Only the terminal boundary can be a partial frame."""
+from bisect import bisect_right
 from dataclasses import dataclass
+from itertools import accumulate
 import math
+from operator import attrgetter, itemgetter
 import re
 
 
@@ -84,6 +87,12 @@ class Cuts:
     def selection(self):
         return self.ranges[self.selected] if self.selected is not None else None
 
+    def index_at(self, frame):
+        i = bisect_right(self.ranges, frame, key=attrgetter("end"))
+        if i < len(self.ranges) and self.ranges[i].start <= frame:
+            return i
+        return None
+
     def marks(self):
         for i, segment in enumerate(self.ranges):
             if i or not self.leading_out:
@@ -159,7 +168,7 @@ class Cuts:
             self.trailing_in = False
         self.ranges[i] = Segment(start, start + length)
 
-    def kept(self):
+    def kept(self, *, merge=True):
         if not self.ranges:
             return [(0, self.frames)]
         result = []
@@ -168,7 +177,7 @@ class Cuts:
             if self.remove:
                 if cursor < s.start:
                     result.append((cursor, s.start))
-            elif result and result[-1][1] == s.start:
+            elif merge and result and result[-1][1] == s.start:
                 result[-1] = (result[-1][0], s.end)
             else:
                 result.append((s.start, s.end))
@@ -178,6 +187,39 @@ class Cuts:
         if not result:
             raise ValueError("These cuts remove the entire video. Keep at least one frame.")
         return result
+
+
+class PreviewFrames:
+    """Map between source frames and the joined segments without scanning every cut on playback."""
+
+    def __init__(self, source, cuts):
+        try:
+            self.ranges = cuts.kept(merge=False)
+        except ValueError:
+            self.ranges = []  # Removing the entire video is allowed while editing.
+        self.ends = list(accumulate(b - a for a, b in self.ranges))
+        self.frames = self.ends[-1] if self.ends else 0
+        self.duration = sum(source.seconds(b) - source.seconds(a) for a, b in self.ranges)
+
+    def next_kept(self, frame):
+        """Return frame if kept, otherwise the next kept frame, or None at the end."""
+        i = bisect_right(self.ranges, frame, key=itemgetter(1))
+        if i < len(self.ranges):
+            return max(frame, self.ranges[i][0])
+        return None
+
+    def display_frame(self, frame):
+        i = bisect_right(self.ranges, frame, key=itemgetter(1))
+        if i == len(self.ranges):
+            return self.frames
+        start, end = self.ranges[i]
+        return self.ends[i] - (end - max(frame, start))
+
+    def source_frame(self, frame):
+        if not self.ranges:
+            return None
+        i = min(bisect_right(self.ends, frame), len(self.ends) - 1)
+        return self.ranges[i][1] - (self.ends[i] - clamp(frame, 0, self.frames))
 
 
 @dataclass(frozen=True)

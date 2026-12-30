@@ -1,10 +1,10 @@
 """Shared Qt window frame with an integrated workspace header."""
-from PySide6.QtCore import QEvent, QPointF, QRectF, Qt
+from PySide6.QtCore import QEvent, QPointF, QRectF, QSize, Qt
 from PySide6.QtGui import QColor, QIcon, QPainter, QPen, QPixmap, QRegion
 from PySide6.QtWidgets import (QApplication, QFrame, QHBoxLayout, QLabel,
                                QMainWindow, QPushButton, QSizePolicy, QVBoxLayout, QWidget)
 
-from .widgets import button
+from .widgets import button, time_font
 
 
 class ElidedLabel(QLabel):
@@ -18,7 +18,7 @@ class ElidedLabel(QLabel):
     def set_details(self, size, fps, duration, amount):
         resolution = f"{size[0]} × {size[1]}"
         rate = f"{fps:.5g} fps"
-        self.setText("   ·   ".join((resolution, rate, duration, amount)))
+        self.setText(" · ".join((resolution, rate, duration, amount)))
         self.setToolTip(self.text())
         short = resolution.replace(" ", "")
         self.compact = (" · ".join((short, rate, duration, amount)),
@@ -59,7 +59,7 @@ def window_icon(action):
 
 
 class HeaderBar(QFrame):
-    def __init__(self, window, home, choose, menu, export, cancel):
+    def __init__(self, window, menu, cancel):
         super().__init__(window, objectName="header")
         self.press = None
         self.drag_offset = None
@@ -71,6 +71,8 @@ class HeaderBar(QFrame):
         self.output = ElidedLabel(Qt.ElideRight)
         self.output.setObjectName("heading")
         self.outputinfo = ElidedLabel(Qt.ElideLeft)
+        self.fileinfo.setFont(time_font())
+        self.outputinfo.setFont(time_font())
         self.outputinfo.setObjectName("muted")
         output_details = QVBoxLayout()
         output_details.setSpacing(0)
@@ -82,10 +84,22 @@ class HeaderBar(QFrame):
         details.setSpacing(0)
         details.addWidget(self.filename)
         details.addWidget(self.fileinfo)
+        self.logo = QPushButton(objectName="windowControl")
+        self.logo.setIcon(window.windowIcon())
+        if self.logo.icon().isNull():
+            self.logo.hide()
+        self.logo.setIconSize(QSize(28, 28))
+        self.logo.setFixedSize(34, 34)
+        self.logo.setAccessibleName("Video Stager Home")
+        self.logo.setToolTip("Go to Home")
+        self.logo.setCursor(Qt.PointingHandCursor)
+        source = QHBoxLayout()
+        source.setSpacing(7)
+        source.addWidget(self.logo)
+        source.addLayout(details, 1)
         right = QHBoxLayout()
         right.setContentsMargins(0, 4, 0, 4)
         right.setSpacing(4)
-        right.addWidget(export)
         right.addWidget(cancel)
         self.update_button = QPushButton("Update…")
         self.update_button.hide()
@@ -105,14 +119,9 @@ class HeaderBar(QFrame):
         window.installEventFilter(self)
 
         layout = QHBoxLayout(self)
-        layout.setContentsMargins(10, 0, 8, 0)
+        layout.setContentsMargins(7, 0, 8, 0)
         layout.setSpacing(12)
-        left = QHBoxLayout()
-        left.setSpacing(4)
-        left.addWidget(home)
-        left.addWidget(choose)
-        layout.addLayout(left)
-        layout.addLayout(details, 1)
+        layout.addLayout(source, 1)
         layout.addLayout(output_details, 1)
         layout.addLayout(right)
 
