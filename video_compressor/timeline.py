@@ -477,10 +477,10 @@ class Timeline(QWidget):
         self._layout_columns()
 
     def _layout_columns(self):
-        # Long names can use more space when the user explicitly widens the column.
+        # Reserve three quarters for the timeline unless the user widens the column.
         width = self.label_width
         if width is None:
-            width = min(self.auto_labels, self.width() // 4, 320)
+            width = min(self.auto_labels, self.width() // 4)
         width = clamp(width, self.min_labels, self.width() // 2)
         self.gutter = width + self.padding
         self.divider.setGeometry(width - 6, 0, 12, self.height())

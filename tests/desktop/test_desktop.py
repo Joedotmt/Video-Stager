@@ -90,6 +90,23 @@ class TimelineTests(QtTests):
         self.assertEqual(t.gutter, initial)
         self.assertEqual(row.text(), row.label)
 
+    def test_auto_track_width_uses_available_space_for_long_names(self):
+        t = Timeline()
+        self.addCleanup(t.close)
+        name = "Dialogue and room microphones (original stereo recording)"
+        source = Source(640, 480, 25, 30, 1, (AudioTrack(0, 128, name),), "h264")
+        t.reset(source, Cuts(source.frames))
+        row = t.audio_rows[0]
+        text_width = row.fontMetrics().horizontalAdvance(row.label)
+        t.resize(2 * text_width, 200)
+        t.show()
+        self.assertLessEqual(t.gutter - t.padding, t.width() // 4)
+        self.assertIn("…", row.text())
+        self.assertIn(name, row.toolTip())
+        t.resize(4 * (t.label_left + text_width + 20), t.height())
+        self.assertEqual(row.text(), row.label)
+        self.assertGreaterEqual(row.x() + row.width() - t.label_left, text_width)
+
     def test_scrolling_audio_rows_keeps_hidden_selections(self):
         timeline = Timeline()
         self.addCleanup(timeline.close)
@@ -408,7 +425,7 @@ class HeaderTests(QtTests):
             ]:
                 target = window.childAt(pos)
                 local = target.mapFrom(window, pos)
-                QTest.mouseMove(target, local)
+                QTest.mouseMove(handle, pos)
                 self.assertEqual(target.cursor().shape(), cursor)
                 QTest.mouseClick(target, Qt.LeftButton, pos=local)
                 resize.assert_called_with(edge)
@@ -1212,9 +1229,11 @@ class DesktopTests(QtTests):
         self.assertFalse(e.boundaries[0].geometry().intersects(e.boundaries[1].geometry()))
         self.assertEqual(e.mode.currentText(), "Keep")
         e.mode.setCurrentIndex(1)
-        w.resize(1200, 750)
+        # Qt can enforce a wider minimum than 800 with large or fallback fonts.
+        w.resize(w.width() + 400, 750)
         self.app.processEvents()
         self.assertEqual(e.mode.currentText(), "Remove marked")
+        self.assertLessEqual(e.trim_bar.minimumSizeHint().width(), e.trim_bar.width())
         self.assertTrue(e.cuts.remove)
         self.assertEqual(e.mark_in.text(), "Set In")
         self.assertEqual(e.mark_out.text(), "Set Out")

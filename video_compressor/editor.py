@@ -511,7 +511,8 @@ class Editor(QWidget):
         # Reserve room for the selected segment even when the head is in a gap.
         # Otherwise controls jump back and forth during playback.
         room = self.width() - self.trim_bar.minimumWidth()
-        compact = room < 110
+        label_room = room - 110  # Allow for the expanded mode selector and spacing.
+        compact = label_room < 0
         self.timeline_zoom[-1].setText(self.lang("Fit timeline" if self.density else "Fit"))
         actions = ("Keep", "Remove") if compact else ("Keep marked", "Remove marked")
         for i, action in enumerate(actions):
@@ -519,7 +520,8 @@ class Editor(QWidget):
         metrics = self.mode.fontMetrics()
         self.mode.setFixedWidth(max(metrics.horizontalAdvance(self.mode.itemText(i)) for i in (0, 1)) + 41)
         self.trim_bar.layout().setSpacing(0 if self.density else 3 if compact else 5)
-        self.label.setVisible(room >= 185)
+        sample = self.lang("Segment {number}", number=99)
+        self.label.setVisible(label_room >= self.label.fontMetrics().horizontalAdvance(sample))
         # Keep the center buttons stationary when a segment becomes selected.
         long_times = self.source and self.source.duration >= 3600
         show_length = (self.width() >= (1910 if long_times else 1730)
