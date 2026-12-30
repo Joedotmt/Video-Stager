@@ -55,7 +55,7 @@ def _navigation(window, level):
     window.update_rim()
     window.drop_zone.setMinimumSize(550 + 60 * level, 265 + 40 * level)
 
-    for tab in (editor.home, *editor.tabs.values()):
+    for tab in editor.tabs.values():
         tab.setMinimumSize(104 + 14 * level, 32 + 4 * level)
         tab.setIconSize(QSize(icon, icon))
     cog = window.settings_button

@@ -227,25 +227,23 @@ class Editor(QWidget):
         self.player.mediaStatusChanged.connect(self.media_status)
         QApplication.instance().installEventFilter(self)
 
-    def navigation(self, go_home, resume):
+    def navigation(self, logo, resume):
         group = QButtonGroup(self)
+        # Home is reached through the logo. It clears the active workflow tab.
+        group.addButton(logo)
+        logo.setCheckable(True)
+        logo.setChecked(True)
         self.tabs = {}
-        shapes = {"Home": "M12 2 1 11h3v10h6v-7h4v7h6V11h3z", **WORKFLOWS}
-        for name, shape in shapes.items():
+        for name, shape in WORKFLOWS.items():
             tab = QPushButton(name, checkable=True, objectName="workflow")
             tab.setIcon(transport_icon(shape))
             tab.setIconSize(QSize(16, 16))
             tab.setMinimumSize(104, 32)
             tab.setCursor(Qt.PointingHandCursor)
             group.addButton(tab)
-            if name == "Home":
-                self.home = tab
-                tab.setChecked(True)
-                tab.clicked.connect(go_home)
-            else:
-                tab.clicked.connect(lambda checked, page=name: resume(page))
-                self.tabs[name] = tab
-        return row(None, self.home, *self.tabs.values(), None, name="workflows", margin=6, spacing=5)
+            tab.clicked.connect(lambda checked, page=name: resume(page))
+            self.tabs[name] = tab
+        return row(None, *self.tabs.values(), None, name="workflows", margin=6, spacing=5)
 
     def tools(self):
         self.zoom = field("Preview zoom percent", 72)

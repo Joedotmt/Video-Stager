@@ -4,6 +4,7 @@ from PySide6.QtGui import QColor, QIcon, QPainter, QPen, QPixmap, QRegion
 from PySide6.QtWidgets import (QApplication, QFrame, QHBoxLayout, QLabel,
                                QMainWindow, QPushButton, QSizePolicy, QVBoxLayout, QWidget)
 
+from .model import display_fps
 from .widgets import button, time_font
 
 
@@ -17,7 +18,7 @@ class ElidedLabel(QLabel):
 
     def set_details(self, size, fps, duration, amount):
         resolution = f"{size[0]} × {size[1]}"
-        rate = f"{fps:.5g} fps"
+        rate = f"{display_fps(fps)} fps"
         self.setText(" · ".join((resolution, rate, duration, amount)))
         self.setToolTip(self.text())
         short = resolution.replace(" ", "")
@@ -59,7 +60,7 @@ def window_icon(action):
 
 
 class HeaderBar(QFrame):
-    def __init__(self, window, cancel):
+    def __init__(self, window, choose, cancel):
         super().__init__(window, objectName="header")
         self.setFocusPolicy(Qt.ClickFocus)
         self.press = None
@@ -97,6 +98,7 @@ class HeaderBar(QFrame):
         source = QHBoxLayout()
         source.setSpacing(7)
         source.addWidget(self.logo)
+        source.addWidget(choose)
         source.addLayout(details, 1)
         right = QHBoxLayout()
         right.setContentsMargins(0, 0, 0, 0)

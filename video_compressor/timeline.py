@@ -148,6 +148,44 @@ class TrackGrip(QWidget):
             self.adjust(0)
 
 
+class TrackDivider(QWidget):
+    """A wide hit area around the thin divider keeps resizing separate from seeking."""
+
+    def __init__(self, timeline):
+        super().__init__(timeline)
+        self.setCursor(Qt.SplitHCursor)
+        self.setFocusPolicy(Qt.ClickFocus)
+        self.setAccessibleName("Resize track names")
+        self.setToolTip("Drag to resize track names. Double-click to restore automatic width.")
+        self.setAttribute(Qt.WA_Hover)
+        self.offset = None
+
+    def paintEvent(self, event):
+        x = self.width() // 2
+        active = self.underMouse() or self.offset is not None
+        with QPainter(self) as p:
+            p.fillRect(x, 0, 1, self.height(), QColor("#6684ae" if active else "#393939"))
+            p.fillRect(x - 1, self.height() // 2 - 13, 3, 26, QColor("#a6c4ff" if active else "#656565"))
+
+    def mousePressEvent(self, event):
+        if event.button() == Qt.LeftButton:
+            self.offset = event.position().x() - self.width() // 2
+            self.update()
+
+    def mouseMoveEvent(self, event):
+        if self.offset is not None:
+            self.parentWidget().set_label_width(round(self.x() + event.position().x() - self.offset))
+
+    def mouseReleaseEvent(self, event):
+        self.offset = None
+        self.update()
+
+    def mouseDoubleClickEvent(self, event):
+        if event.button() == Qt.LeftButton:
+            self.offset = None
+            self.parentWidget().set_label_width(None)
+
+
 class AudioRow(QCheckBox):
     """Include this track in playback and export, keeping its waveform visible."""
 
@@ -163,7 +201,10 @@ class AudioRow(QCheckBox):
         self.setChecked(track.index == 0)
         name = track.title or track.language
         number = track.index + 1
-        self.label = f"{number}  {name}" if name else f"Audio {number}"
+        if name:
+            self.label = f"{number}  {name}"
+        else:
+            self.label = "Audio" if len(parent.source.audio_tracks) == 1 else f"Audio {number}"
         description = f"Play and export audio track {number}"
         if name:
             description += f" · {name}"
@@ -283,6 +324,8 @@ class Timeline(QWidget):
         self.extra = 0
         self.nav_hover = None
         self._previous_viewport = 0
+        self.label_width = None
+        self.divider = TrackDivider(self)
         self.track_scroll = QScrollBar(Qt.Vertical, self, objectName="trackScroll")
         self.track_scroll.setAccessibleName("Scroll audio tracks")
         self.track_scroll.setFocusPolicy(Qt.TabFocus)
@@ -371,17 +414,22 @@ class Timeline(QWidget):
         self.ruler_font.setPointSizeF(max(8, self.ruler_font.pointSizeF() - 1) + level)
         total = len(self.audio_rows)
         self.track_count = "No audio" if not total else "1 audio track" if total == 1 else f"{total} audio tracks"
-        self.gutter = max(100, QFontMetrics(self.caption_font).horizontalAdvance(self.track_count) + 24) + self.padding
+        self.min_labels = max(100, QFontMetrics(self.caption_font).horizontalAdvance(self.track_count) + 24)
+        self.auto_labels = self.min_labels
         for row in self.audio_rows:
-            self.gutter = max(self.gutter, min(195, row.fontMetrics().horizontalAdvance(row.label)
-                                               + self.label_left + 12) + self.padding)
-        for row in self.audio_rows:
-            label = "Audio" if total == 1 and not (row.track.title or row.track.language) else row.label
-            text = row.fontMetrics().elidedText(label, Qt.ElideRight, self.gutter - self.padding - self.label_left - 8)
-            row.setText(text.replace("&", "&&"))
+            # Newly created checkboxes inherit the workspace font at polish time.
+            row.ensurePolished()
+            width = self.label_left + row.fontMetrics().horizontalAdvance(row.label) + 12
+            self.auto_labels = max(self.auto_labels, width)
         self._layout_tracks()
         self.updateGeometry()
-        self.update()
+
+    def set_label_width(self, width):
+        if width is not None:
+            width = clamp(width, self.min_labels, self.width() // 2)
+        if self.label_width != width:
+            self.label_width = width
+            self._layout_columns()
 
     def sizeHint(self):
         count = len(self.audio_rows)
@@ -417,6 +465,19 @@ class Timeline(QWidget):
         self.track_scroll.setRange(0, count - visible)
         self.track_scroll.setPageStep(visible)
         self.track_scroll.setVisible(count > visible)
+        self._layout_columns()
+
+    def _layout_columns(self):
+        # Long names can use more space when the user explicitly widens the column.
+        width = self.label_width
+        if width is None:
+            width = min(self.auto_labels, self.width() // 4, 320)
+        width = clamp(width, self.min_labels, self.width() // 2)
+        self.gutter = width + self.padding
+        self.divider.setGeometry(width - 6, 0, 12, self.height())
+        for row in self.audio_rows:
+            text = row.fontMetrics().elidedText(row.label, Qt.ElideRight, width - self.label_left - 10)
+            row.setText(text.replace("&", "&&"))
         self._position_rows()
         if self._previous_viewport and self.viewport != self._previous_viewport:
             self.stop_motion()
@@ -438,7 +499,7 @@ class Timeline(QWidget):
         for i, row in enumerate(self.audio_rows):
             if first <= i < first + len(self.visible_rows):
                 y = self.audio_top + (i - first) * (self.audio_height + self.gap)
-                row.setGeometry(10, y, self.gutter - self.padding - 12, self.audio_height)
+                row.setGeometry(10, y, self.divider.x() - 10, self.audio_height)
                 row.show()
             else:
                 row.hide()
@@ -617,7 +678,6 @@ class Timeline(QWidget):
             labels = self.gutter - self.padding
             p.fillRect(0, 0, labels, self.height(), QColor("#242424"))
             p.fillRect(0, 0, self.width(), self.track_top - 6, QColor("#222222"))
-            p.fillRect(labels, 0, 1, self.height(), QColor("#393939"))
             p.setPen(QColor("#dedede"))
             video_height = self.video_bottom - self.track_top
             p.drawText(self.label_left, self.track_top, labels - self.label_left, video_height,

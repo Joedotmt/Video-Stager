@@ -4,6 +4,7 @@ from PySide6.QtWidgets import (QCheckBox, QFrame, QGridLayout, QHBoxLayout,
                                QLabel, QSizePolicy, QToolButton, QVBoxLayout, QWidget)
 
 from .encoder import AV1_PRESETS, BITS_PER_MB, PRESETS, TUNES, expression, plan
+from .model import display_fps
 from .widgets import ComboBox, button, field, row
 
 
@@ -31,6 +32,8 @@ class Settings(QWidget):
         self.target.setToolTip("Target size in decimal MB (1 MB = 1,000,000 bytes). Actual size may vary.")
         self.target.textChanged.connect(lambda: self.auto_target.setChecked(False))
         self.fps = field("Frame rate", 100)
+        self.fps.textChanged.connect(self.set_frame_rate)
+        self.fps.editingFinished.connect(lambda: self.commit_number(self.fps))
         self.speed = field("Playback speed", 100)
         self.audio_kbps = field("Audio bitrate per exported track", 100)
         self.audio = QCheckBox("Include audio")
@@ -46,7 +49,7 @@ class Settings(QWidget):
         self.codec.currentIndexChanged.connect(self.encoder_options)
         self.preset.currentIndexChanged.connect(lambda: self.changed.emit())
         self.tune.currentIndexChanged.connect(lambda: self.changed.emit())
-        for widget in [self.target, self.fps, self.speed, self.audio_kbps]:
+        for widget in [self.target, self.speed, self.audio_kbps]:
             widget.textChanged.connect(lambda: self.changed.emit())
             widget.editingFinished.connect(lambda field=widget: self.commit_number(field))
         self.reset_advanced()
@@ -185,8 +188,18 @@ class Settings(QWidget):
         self.audio_panel.body.setVisible(bool(selected))
         self.changed.emit()
 
+    def set_frame_rate(self, text):
+        self.frame_rate = text
+        self.changed.emit()
+
     def reset_fps(self):
-        self.fps.setText(f"{self.editor.source.fps:.10f}".rstrip("0").rstrip("."))
+        # Rounding the label must not change the default export rate.
+        fps = self.editor.source.fps
+        rate = str(fps).removesuffix(".0")
+        with QSignalBlocker(self.fps):
+            self.fps.setText(display_fps(fps))
+        self.fps.setToolTip(f"Source frame rate {rate} fps")
+        self.set_frame_rate(rate)
 
     def load(self):
         self.auto_target.setChecked(True)
@@ -198,7 +211,7 @@ class Settings(QWidget):
         """Track edits independently of playback, selection and automatic size estimates."""
         editor = self.editor
         return (editor.model.crop, editor.model.size, tuple(editor.cuts.marks()), editor.cuts.remove,
-                editor.timeline.selected_audio, self.audio_kbps.text(), self.fps.text(), self.speed.text(),
+                editor.timeline.selected_audio, self.audio_kbps.text(), self.frame_rate, self.speed.text(),
                 None if self.auto_target.isChecked() else self.target.text(),
                 self.codec.currentData(), self.preset.currentData(), self.tune.currentData())
 
@@ -210,7 +223,7 @@ class Settings(QWidget):
             key = next(iter(editor.errors))
             raise ValueError(f"{key} — {editor.errors[key]}")
         target = None if self.auto_target.isChecked() else self.target.text()
-        job = plan(editor.model, editor.cuts, target=target, fps=self.fps.text(),
+        job = plan(editor.model, editor.cuts, target=target, fps=self.frame_rate,
                    speed=self.speed.text(), audio_kbps=self.audio_kbps.text(), audio_indices=editor.timeline.selected_audio,
                    codec=self.codec.currentData(), preset=self.preset.currentData(), tune=self.tune.currentData())
         if target is None:

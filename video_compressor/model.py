@@ -15,6 +15,14 @@ def nearest(n):
     return math.floor(n + 0.5)
 
 
+def display_fps(fps):
+    """Hide small recording jitter while keeping rates such as 23.976 distinct."""
+    whole = round(fps)
+    if whole and abs(fps - whole) < .005:
+        return str(whole)
+    return f"{fps:.3f}".rstrip("0").rstrip(".")
+
+
 def timecode(seconds, *, hours=True):
     seconds, ms = divmod(nearest(max(0, seconds) * 1000), 1000)
     minutes, s = divmod(seconds, 60)

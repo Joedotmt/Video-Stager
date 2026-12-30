@@ -38,7 +38,6 @@ class DropZone(QPushButton):
         self.clicked.connect(choose)
         self.setAccessibleName("Choose video")
         self.setAccessibleDescription("Click to choose a file or drop a video anywhere in the window.")
-        self.setProperty("binding", "open")
         self.setCursor(Qt.PointingHandCursor)
         layout = QVBoxLayout(self)
         layout.setAlignment(Qt.AlignCenter)
@@ -168,7 +167,8 @@ class Window(FramedWindow):
         self.export_button.setEnabled(False)
         self.cancel = button("Cancel", lambda: self.runner.cancel())
         self.cancel.hide()
-        self.header = HeaderBar(self, self.cancel)
+        self.open_button = button("Choose Video…", self.choose, binding="open")
+        self.header = HeaderBar(self, self.open_button, self.cancel)
         self.header.logo.clicked.connect(self.go_home)
         self.header.filename.setText(TITLE)
         layout.addWidget(self.header)
@@ -194,11 +194,10 @@ class Window(FramedWindow):
         self.pages.addWidget(self.editor)
         self.pages.currentChanged.connect(self.page_changed)
         layout.addWidget(self.pages, 1)
-        self.navigation = self.editor.navigation(self.go_home, self.resume)
+        self.navigation = self.editor.navigation(self.header.logo, self.resume)
         self.navigation.layout().insertSpacing(0, 41)
         self.navigation.layout().addWidget(self.settings_button)
         layout.addWidget(self.navigation)
-        self.home_button = self.editor.home
         self.tab_shortcuts = {}
         for name in self.editor.tabs:
             jump = QShortcut(self.home_page)
@@ -263,7 +262,7 @@ class Window(FramedWindow):
             name = editor.workflow if editor.workflow in names else names[0]
             editor.show_workflow(name, relayout=True)
             if self.pages.currentWidget() is self.home_page:
-                self.home_button.setChecked(True)
+                self.header.logo.setChecked(True)
                 self.drop_zone.setFocus()
 
     def show_workflow(self, name):
@@ -331,7 +330,7 @@ class Window(FramedWindow):
         self.editor.finish_scrub()
         self.editor.canvas.space = False
         self.timer.stop()
-        self.home_button.setChecked(True)
+        self.header.logo.setChecked(True)
         self.pages.setCurrentWidget(self.home_page)
         self.notification.hide()
         self.drop_zone.setFocus()
@@ -421,7 +420,7 @@ class Window(FramedWindow):
         self.task = task
         self.pages.setEnabled(not task)
         self.editor.zoom_controls.setEnabled(not task)
-        self.home_button.setEnabled(not task)
+        self.open_button.setEnabled(not task)
         self.header.logo.setEnabled(not task)
         for tab in self.editor.tabs.values():
             tab.setEnabled(self.path is not None and not task)
@@ -456,7 +455,7 @@ class Window(FramedWindow):
             playing = self.editor.player.isPlaying()
             self.editor.player.pause()
             answer = QMessageBox.question(self, "Open another video",
-                                          f"Discard unexported changes to {self.path.name} and open {path.name}?",
+                                          f"Discard unsaved changes to {self.path.name} and open {path.name}?",
                                           QMessageBox.Discard | QMessageBox.Cancel, QMessageBox.Cancel)
             if answer != QMessageBox.Discard:
                 if playing:

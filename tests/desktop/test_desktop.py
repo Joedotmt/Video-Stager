@@ -1,5 +1,6 @@
 """Offscreen interaction tests with a real FFmpeg, FFprobe, Qt player and save dialog."""
 from array import array
+from dataclasses import replace
 import json
 import os
 from pathlib import Path
@@ -50,6 +51,44 @@ class QtTests(unittest.TestCase):
 
 
 class TimelineTests(QtTests):
+    def test_track_divider_fits_styled_names_and_preserves_view(self):
+        t = Timeline()
+        self.addCleanup(t.close)
+        t.setStyleSheet("QCheckBox { font-size: 15pt; }")
+        t.resize(1500, 200)
+        t.show()
+        source = Source(640, 480, 25, 30, 1, (AudioTrack(0, 128, "SoundHandle"),), "h264")
+        t.reset(source, Cuts(source.frames))
+        t.set_playhead(375)
+        t.zoom_to(3)
+        t.motion.finish()
+        row = t.audio_rows[0]
+        initial = t.gutter
+        self.assertEqual(row.text(), row.label)
+        self.assertGreaterEqual(row.width() + row.x() - t.label_left, row.fontMetrics().horizontalAdvance(row.text()))
+        left = t.offset / t.pps
+
+        def divider():
+            return t.divider.mapTo(t, t.divider.rect().center())
+
+        def drag(dx):
+            point = divider()
+            dest = point + QPoint(dx, 0)
+            QTest.mousePress(t.windowHandle(), Qt.LeftButton, pos=point)
+            QTest.mouseMove(t.windowHandle(), dest)
+            QTest.mouseRelease(t.windowHandle(), Qt.LeftButton, pos=dest)
+            self.assertAlmostEqual(t.offset / t.pps, left)
+            self.assertEqual((t.playhead, t.zoom, t.selected_audio), (375, 3, (0,)))
+
+        drag(80)
+        self.assertEqual(t.gutter, initial + 80)
+        drag(-200)
+        self.assertIn("…", row.text())
+        self.assertIn("SoundHandle", row.toolTip())
+        QTest.mouseDClick(t.windowHandle(), Qt.LeftButton, pos=divider())
+        self.assertEqual(t.gutter, initial)
+        self.assertEqual(row.text(), row.label)
+
     def test_scrolling_audio_rows_keeps_hidden_selections(self):
         timeline = Timeline()
         self.addCleanup(timeline.close)
@@ -190,15 +229,17 @@ class HeaderTests(QtTests):
         self.addCleanup(window.close)
         window.show()
         QTest.qWait(20)
-        self.assertTrue(window.home_button.isChecked())
-        self.assertTrue(window.home_button.isVisible())
+        self.assertTrue(window.header.logo.isChecked())
+        self.assertFalse(any(b.text() == "Home" for b in window.navigation.findChildren(QPushButton)))
         self.assertTrue(all(not tab.isEnabled() for tab in window.editor.tabs.values()))
         self.assertFalse(window.export_panel.isVisible())
         self.assertFalse(window.header.output.text())
         self.assertFalse(window.header.outputinfo.text())
         self.assertFalse(window.export_button.isVisible())
         self.assertFalse(window.editor.proxy.isVisible())
-        self.assertFalse(any(b.text() == "Choose Video…" for b in window.findChildren(QPushButton)))
+        self.assertTrue(window.open_button.isVisible())
+        self.assertEqual(window.open_button.text(), "Choose Video…")
+        self.assertTrue(window.header.isAncestorOf(window.open_button))
         self.assertTrue(window.settings_button.isVisible())
         self.assertTrue(window.navigation.isAncestorOf(window.settings_button))
         self.assertFalse(window.notification.isVisible())
@@ -460,20 +501,66 @@ class DesktopTests(QtTests):
         self.wait(lambda: w.task is None)
         self.assertEqual(w.path, self.silent)
 
+    def test_choose_video_asks_before_discarding_edits(self):
+        w, e = self.w, self.e
+        e.seek(15)
+        e.mark(True)
+        e.tabs["Scale"].click()
+        choices = [("", ""), (str(self.source), ""), (str(self.silent), ""), (str(self.silent), "")]
+        with (patch.object(QFileDialog, "getOpenFileName", side_effect=choices),
+              patch.object(QMessageBox, "question", side_effect=[QMessageBox.Cancel, QMessageBox.Discard]) as ask):
+            w.open_button.click()  # Cancel the picker.
+            w.open_button.click()  # Pick the same video.
+            ask.assert_not_called()
+            w.open_button.click()
+            self.assertIn("Discard unsaved changes", ask.call_args.args[2])
+            self.assertEqual(ask.call_args.args[3], QMessageBox.Discard | QMessageBox.Cancel)
+            self.assertEqual(w.path, self.source)
+            self.assertEqual(e.workflow, "Scale")
+            self.assertEqual(e.cuts.kept(), [(15, 100)])
+            w.open_button.click()
+            self.assertEqual(ask.call_count, 2)
+        self.wait(lambda: w.task is None)
+        self.assertEqual(w.path, self.silent)
+        self.assertFalse(e.cuts.ranges)
+        self.assertFalse(w.has_unexported_changes())
+
+    def test_rounded_source_rate_preserves_export_precision_until_edited(self):
+        w, e, s = self.w, self.e, self.w.settings
+        e.tabs["Export"].click()
+        for fps, label in [(31750 / 1323, "24"), (24000 / 1001, "23.976"),
+                           (30000 / 1001, "29.97"), (60000 / 1001, "59.94"), (25, "25")]:
+            with self.subTest(fps=fps):
+                e.source = replace(e.source, fps=fps)
+                s.reset_fps()
+                self.assertEqual(s.fps.text(), label)
+                self.assertEqual(w.validate().fps, fps)
+                self.assertIn(f"{label} fps", w.header.outputinfo.text())
+                original = s.edit_state()
+                s.fps.setFocus()
+                s.fps.selectAll()
+                QTest.keyClicks(s.fps, label)
+                job = w.validate()
+                self.assertIsNotNone(job, w.status.text())
+                self.assertEqual(job.fps, float(label))
+                s.reset_fps()
+                self.assertEqual(s.edit_state(), original)
+
     def test_home_pauses_and_keeps_video_until_replacement(self):
         w, e = self.w, self.e
-        self.assertTrue(w.home_button.isVisible())
-        self.assertTrue(w.navigation.isAncestorOf(w.home_button))
+        self.assertTrue(w.open_button.isVisible())
+        self.assertIs(e.bound_buttons["open"], w.open_button)
         e.seek(15)
         # Decode into a buffer so this test runs without a desktop audio server.
         e.player.setAudioBufferOutput(QAudioBufferOutput(e.player))
         e.player.play()
         self.wait(e.player.isPlaying)
         with patch.object(QMessageBox, "question") as confirm:
-            QTest.mouseClick(w.home_button, Qt.LeftButton)
+            QTest.mouseClick(w.header.logo, Qt.LeftButton)
             confirm.assert_not_called()
         self.assertTrue(w.drop_zone.isVisible())
-        self.assertTrue(w.home_button.isChecked())
+        self.assertTrue(w.header.logo.isChecked())
+        self.assertFalse(any(tab.isChecked() for tab in e.tabs.values()))
         self.assertFalse(w.export_button.isVisible())
         self.assertFalse(w.notification.isVisible())
         self.assertEqual(w.header.filename.text(), self.source.name)
@@ -489,7 +576,7 @@ class DesktopTests(QtTests):
         w.open_file(self.silent)
         self.wait(lambda: not w.task and e.canvas.frame.isValid())
         self.assertEqual(w.path, self.silent)
-        self.assertTrue(w.home_button.isVisible())
+        self.assertTrue(w.open_button.isVisible())
         self.assertTrue(w.export_button.isEnabled())
         self.assertFalse(e.cuts.ranges)
 
@@ -498,7 +585,8 @@ class DesktopTests(QtTests):
         e.seek(15)
         e.mark(True)
         w.make_preview()
-        self.assertFalse(w.home_button.isEnabled())
+        self.assertFalse(w.header.logo.isEnabled())
+        self.assertFalse(w.open_button.isEnabled())
         w.go_home()
         self.assertEqual(w.path, self.source)
         self.wait(lambda: w.task is None and not e.loading)
@@ -509,7 +597,7 @@ class DesktopTests(QtTests):
             self.assertTrue(preview.exists())
             w.open_file(self.source)
             self.assertTrue(e.isVisible())
-            w.home_button.click()
+            w.header.logo.click()
             confirm.assert_not_called()
             w.open_file(self.silent)
             confirm.assert_called_once()
@@ -540,7 +628,7 @@ class DesktopTests(QtTests):
         width.selectAll()
         QTest.keyClicks(width, "120")
         with patch.object(QMessageBox, "question", return_value=QMessageBox.Cancel) as confirm:
-            self.w.home_button.click()
+            self.w.header.logo.click()
             confirm.assert_not_called()
             self.assertEqual(self.e.model.crop.w, 120)
             self.w.open_file(self.silent)
@@ -591,8 +679,8 @@ class DesktopTests(QtTests):
         self.assertFalse(w.notification.isVisible())
         self.assertEqual(w.status.text(), "")
         self.assertEqual(w.navigation.geometry().bottom(), w.centralWidget().height() - 1)
-        self.assertLess(w.home_button.x(), e.tabs["Timeline"].x())
-        self.assertLess(w.header.logo.geometry().right(), w.header.filename.x())
+        self.assertLess(w.header.logo.geometry().right(), w.open_button.x())
+        self.assertLess(w.open_button.geometry().right(), w.header.filename.x())
         for field in (e.zoom, e.position, e.duration, *e.boundaries):
             metrics = field.fontMetrics()
             self.assertEqual(metrics.horizontalAdvance("111.11"), metrics.horizontalAdvance("888.88"))
@@ -710,7 +798,7 @@ class DesktopTests(QtTests):
         self.assertFalse(e.scrubber.isVisible())
         e.seek(12)
         self.assertEqual(e.position.text(), "00:00.480")
-        w.home_button.click()
+        w.header.logo.click()
         self.assertFalse(w.export_panel.isVisible() or e.proxy.isVisible())
         QTest.keyClick(w.drop_zone, Qt.Key_2, Qt.ControlModifier)
         self.assertEqual(e.workflow, "Scale")
@@ -905,7 +993,7 @@ class DesktopTests(QtTests):
         self.assertTrue(c.motion.active)
         self.w.header.logo.click()
         self.assertFalse(c.motion.active)
-        self.assertTrue(self.w.home_button.isChecked())
+        self.assertTrue(self.w.header.logo.isChecked())
         self.assertFalse(self.w.has_unexported_changes())
 
     def test_settings_console_and_volume(self):
@@ -1656,7 +1744,7 @@ class DesktopTests(QtTests):
         self.assertEqual(len(expected), len(actual))
         self.assertLess(sum(abs(x - y) for x, y in zip(expected, actual)) / len(actual), 12)
         with patch.object(QMessageBox, "question") as confirm:
-            self.w.home_button.click()
+            self.w.header.logo.click()
             confirm.assert_not_called()
         self.assertTrue(self.w.drop_zone.isVisible())
         self.assertFalse(self.w.reveal.isVisible())
