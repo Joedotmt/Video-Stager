@@ -3,7 +3,7 @@ from pathlib import Path
 import tempfile
 import time
 
-from PySide6.QtCore import QEvent, QMimeDatabase, QPoint, QRectF, QSettings, QSize, QStandardPaths, Qt, QTimer, QUrl
+from PySide6.QtCore import QEvent, QLocale, QMimeDatabase, QPoint, QRectF, QSettings, QSize, QStandardPaths, Qt, QTimer, QUrl
 from PySide6.QtGui import QDesktopServices, QIcon, QPainterPath, QRegion, QShortcut
 from PySide6.QtWidgets import (QApplication, QDialog, QFileDialog, QFrame, QLabel,
                                QMessageBox, QPlainTextEdit, QProgressBar, QPushButton, QScrollArea,
@@ -14,7 +14,8 @@ from .devices import CODECS, RenderDevices
 from .editor import Editor
 from .encoder import BYTES_PER_MB, command, preview_command
 from .header import FramedWindow, HeaderBar
-from .preferences import Preferences
+from .localization import CATALOG, Language, captions
+from .preferences import LanguageDialog, Preferences
 from .process import MediaProcess
 from .settings import Settings, display_size
 from .shortcuts import Bindings, read_shortcuts
@@ -22,7 +23,7 @@ from .widgets import button, flexible_label, row, time_font, transport_icon
 
 TITLE = "Video Stager"
 VIDEO_SUFFIXES = ".mp4 .mkv .webm .mov .avi .m4v .mts .m2ts .ts .wmv .mpg .mpeg .flv .ogv .mxf".split()
-VIDEO_FILTER = "Videos (" + " ".join("*" + ext for ext in VIDEO_SUFFIXES) + ");;All files (*)"
+VIDEO_TYPES = " ".join("*" + ext for ext in VIDEO_SUFFIXES)
 
 
 def add_logo(layout, icon, size):
@@ -85,13 +86,16 @@ class ExportPanel(QFrame):
         bar = self.scroll.verticalScrollBar()
         bar.setValue(bar.maximum() if expanded else 0)
 
+    def preferred_width(self):
+        scrollbar = self.scroll.verticalScrollBar().sizeHint().width()
+        return max(328 + 46 * self.parentWidget().density, self.settings.preferred_width() + scrollbar + 6)
+
     def place(self):
         if self.isHidden():
             return
         canvas = self.parentWidget()
         inset = 14 + 4 * canvas.density
-        scrollbar = self.scroll.verticalScrollBar().sizeHint().width()
-        width = max(328 + 46 * canvas.density, self.settings.preferred_width() + scrollbar + 6)
+        width = self.preferred_width()
         body_height = self.settings.sizeHint().height()
         height = body_height + self.title.sizeHint().height() + self.footer.sizeHint().height() + 6
         width = min(width, canvas.width() - 2 * inset)
@@ -116,6 +120,7 @@ class Window(FramedWindow):
     def __init__(self, config_dir=None):
         super().__init__()
         self.setWindowTitle(TITLE)
+        self.lang = Language()
         logo = BRAND / "video-stager.svg"
         if logo.is_file():
             self.setWindowIcon(QIcon(str(logo)))
@@ -134,7 +139,8 @@ class Window(FramedWindow):
         self.runner.progress.connect(self.progress)
         self.timer = QTimer(self, singleShot=True, interval=60)
         self.timer.timeout.connect(self.validate)
-        self.log_dialog = QDialog(self)
+        # A separate top-level window stays interactive while Settings blocks the editor.
+        self.log_dialog = QDialog(None, Qt.Window)
         self.log_dialog.resize(780, 400)
         self.log_dialog.setWindowTitle("Console")
         self.logs = QPlainTextEdit(readOnly=True)
@@ -183,7 +189,7 @@ class Window(FramedWindow):
         self.notification.hide()
         layout.addWidget(self.notification)
         self.pages = QStackedWidget()
-        self.editor = Editor()
+        self.editor = Editor(self.lang)
         self.settings = Settings(self.editor)
         self.export_panel = ExportPanel(self.editor.canvas, self.settings, self.export_button)
         self.editor.workflow_changed.connect(self.show_workflow)
@@ -223,7 +229,9 @@ class Window(FramedWindow):
             if not config_dir.exists() and previous.is_dir():
                 config_dir = previous
         self.config = QSettings(str(config_dir / "settings.ini"), QSettings.IniFormat)
-        self.set_power_user(self.config.value("workspace/powerUser", False, bool))
+        self.captions = list(captions(self))
+        self.set_power_user(self.config.value("workspace/powerUser", True, bool))
+        self.set_language(self.config.value("workspace/language", QLocale.system().name().split("_")[0], str))
         self.shortcuts_path = config_dir / "shortcuts.txt"
         try:
             bindings = Bindings(read_shortcuts(self.shortcuts_path))
@@ -240,16 +248,61 @@ class Window(FramedWindow):
 
     def message(self, text, error=False):
         self.reveal.hide()
+        text = self.lang(text)
         self.status.setText(text)
         self.status.setToolTip(text)
         self.status.setStyleSheet("color:#ffab91" if error else "color:#bbb")
         self.notification.setVisible(bool(text))
 
-    def set_power_user(self, enabled):
-        editor = self.editor
-        editor.power_user = enabled
-        names = editor.workflows
-        for name, tab in editor.tabs.items():
+    def choose_initial_language(self):
+        if len(CATALOG) < 2 or self.config.value("workspace/language", "", str) in CATALOG:
+            return
+        # Closing the first-run prompt keeps the system default without asking again.
+        code = LanguageDialog.choose(self, self.lang.code) or self.lang.code
+        self.config.setValue("workspace/language", code)
+        self.config.sync()
+        self.set_language(code)
+        self.apply_bindings(self.editor.bindings)
+        if self.config.status() != QSettings.NoError:
+            self.message("Could not save preferences in settings.ini.", True)
+
+    def set_language(self, code):
+        code = code if code in CATALOG else "en"
+        if self.lang.code == code:
+            return
+        self.lang.code = code
+        self.lang.apply(self.captions)
+        self.log_dialog.setWindowTitle(self.lang("Console"))
+        self.header.update_maximize()
+        if self.header.output.text():
+            self.bitrate_caption()
+        self.editor.retranslate()
+        self.settings.retranslate()
+        self.update_tabs()
+        if self.preview_path:
+            self.preview_caption(self.editor.player.source() == QUrl.fromLocalFile(str(self.preview_path)))
+        if self.updates:
+            self.updates.retranslate()
+        self.layout_workspace()
+
+    def layout_workspace(self):
+        canvas = self.editor.canvas
+        # Leave space for both the crop controls and the export panel at the smallest window size.
+        width = self.editor.trim_bar.minimumWidth()
+        if self.editor.power_user:
+            strip = self.editor.crop_strip.minimumSizeHint().width()
+            width = max(width, strip + self.export_panel.preferred_width() + 26)
+        canvas.setMinimumWidth(width)
+        canvas.position_panels()
+        if canvas.model:
+            if canvas.automatic:
+                canvas.auto_fit()
+            else:
+                canvas.refresh()
+
+    def update_tabs(self):
+        names = self.editor.workflows
+        for name, tab in self.editor.tabs.items():
             visible = name in names
             tab.setVisible(visible)
             shortcut = self.tab_shortcuts[name]
@@ -257,8 +310,15 @@ class Window(FramedWindow):
             if visible:
                 key = f"Ctrl+{names.index(name) + 1}"
                 shortcut.setKey(key)
-                tab.setToolTip(f"{name} ({key})")
+                tab.setToolTip(f"{self.lang(name)} ({key})")
+
+    def set_power_user(self, enabled):
+        editor = self.editor
+        editor.power_user = enabled
+        self.update_tabs()
+        self.layout_workspace()
         if self.path:
+            names = editor.workflows
             name = editor.workflow if editor.workflow in names else names[0]
             editor.show_workflow(name, relayout=True)
             if self.pages.currentWidget() is self.home_page:
@@ -280,6 +340,9 @@ class Window(FramedWindow):
             if not self.timer.isActive():
                 self.timer.start()
 
+    def bitrate_caption(self):
+        self.header.output.setText("MP4   ·   " + self.lang("{rate} kbps video", rate=self.output_rate))
+
     def validate(self):
         self.timer.stop()
         if not self.path or self.task:
@@ -292,8 +355,10 @@ class Window(FramedWindow):
             if self.devices.selected and not device:
                 raise ValueError("The saved GPU is unavailable. Choose a render device in Settings.")
             if device and job.codec not in device.codecs:
-                raise ValueError(f"This GPU cannot encode {CODECS[job.codec]}. Change codec or choose CPU in Settings.")
-            self.header.output.setText(f"MP4   ·   {job.video_bps / 1000:,.0f} kbps video")
+                raise ValueError(self.lang("This GPU cannot encode {codec}. Change codec or choose CPU in Settings.",
+                                           codec=CODECS[job.codec]))
+            self.output_rate = f"{job.video_bps / 1000:,.0f}"
+            self.bitrate_caption()
             self.header.outputinfo.set_details(job.size, job.fps, self.editor.source.timecode(job.duration),
                                                f"≈ {display_size(job.target_mb)}")
             self.message("")
@@ -309,8 +374,9 @@ class Window(FramedWindow):
 
     def choose(self):
         if not self.task:
-            name, _ = QFileDialog.getOpenFileName(self, "Choose Video", str(self.path.parent) if self.path else "",
-                                                  VIDEO_FILTER)
+            filters = f"{self.lang('Videos')} ({VIDEO_TYPES});;{self.lang('All files')} (*)"
+            name, _ = QFileDialog.getOpenFileName(self, self.lang("Choose Video"),
+                                                  str(self.path.parent) if self.path else "", filters)
             if name:
                 self.open_file(Path(name))
 
@@ -440,7 +506,7 @@ class Window(FramedWindow):
             self.bar.setRange(0, 0)
             self.logs.clear()
             self.reveal.hide()
-            self.message(task + "…")
+            self.message(self.lang(task) + "…")
 
     def open_file(self, path):
         if self.task:
@@ -454,8 +520,9 @@ class Window(FramedWindow):
         if self.has_unexported_changes():
             playing = self.editor.player.isPlaying()
             self.editor.player.pause()
-            answer = QMessageBox.question(self, "Open another video",
-                                          f"Discard unsaved changes to {self.path.name} and open {path.name}?",
+            question = self.lang("Discard unsaved changes to {current} and open {next}?",
+                                 current=self.path.name, next=path.name)
+            answer = QMessageBox.question(self, self.lang("Open another video"), question,
                                           QMessageBox.Discard | QMessageBox.Cancel, QMessageBox.Cancel)
             if answer != QMessageBox.Discard:
                 if playing:
@@ -476,7 +543,7 @@ class Window(FramedWindow):
             return
         self.editor.player.pause()
         suggestion = self.path.with_name(self.path.stem + "_compressed.mp4")
-        dialog = QFileDialog(self, "Export Video", str(suggestion.parent), "MP4 video (*.mp4)")
+        dialog = QFileDialog(self, self.lang("Export Video"), str(suggestion.parent), self.lang("MP4 video") + " (*.mp4)")
         dialog.setAcceptMode(QFileDialog.AcceptSave)
         dialog.setDefaultSuffix("mp4")
         dialog.selectFile(suggestion.name)
@@ -509,8 +576,11 @@ class Window(FramedWindow):
 
     def use_preview(self, enabled):
         self.editor.set_media(self.preview_path if enabled else self.path)
-        self.editor.proxy.setText("Show original" if enabled else "Use preview")
-        self.editor.proxy.setToolTip("Switch preview quality. Export always uses the source.")
+        self.preview_caption(enabled)
+
+    def preview_caption(self, enabled):
+        self.editor.proxy.setText(self.lang("Show original" if enabled else "Use preview"))
+        self.editor.proxy.setToolTip(self.lang("Switch preview quality. Export always uses the source."))
 
     def clear_preview(self):
         if self.preview_path:
@@ -519,8 +589,8 @@ class Window(FramedWindow):
             except OSError as exc:
                 self.logs.appendPlainText(str(exc))
             self.preview_path = None
-            self.editor.proxy.setText("Create preview")
-            self.editor.proxy.setToolTip("Create a temporary copy with frequent keyframes.")
+            self.editor.proxy.setText(self.lang("Create preview"))
+            self.editor.proxy.setToolTip(self.lang("Create a temporary copy with frequent keyframes."))
 
     def render(self, path, args, duration, preview=False):
         self.busy("Creating preview" if preview else "Exporting")
@@ -535,8 +605,8 @@ class Window(FramedWindow):
     def progress(self, fraction):
         self.bar.setRange(0, 1000)
         self.bar.setValue(int(fraction * 1000))
-        self.message(f"{self.task}   ·   {time.monotonic() - self.started:.1f} s elapsed   ·   "
-                     f"{self.runner.destination.name}")
+        elapsed = self.lang("{seconds} s elapsed", seconds=f"{time.monotonic() - self.started:.1f}")
+        self.message(f"{self.lang(self.task)}   ·   {elapsed}   ·   {self.runner.destination.name}")
 
     def finished(self, result, error):
         task = self.task
@@ -575,7 +645,8 @@ class Window(FramedWindow):
             self.output_path = result
             size = result.stat().st_size / BYTES_PER_MB
             delta = (size / self.editor.source.size_mb - 1) * 100
-            self.message(f"Saved {result.name}   ·   {display_size(size)}   ·   {delta:+.1f}%   ·   "
+            saved = self.lang("Saved {file}", file=result.name)
+            self.message(f"{saved}   ·   {display_size(size)}   ·   {delta:+.1f}%   ·   "
                          f"{time.monotonic() - self.started:.1f} s")
             self.status.setToolTip(str(result))
             self.reveal.show()
@@ -586,7 +657,7 @@ class Window(FramedWindow):
     def closeEvent(self, event):
         if self.runner.busy:
             event.ignore()
-            if QMessageBox.question(self, TITLE, "Cancel processing and close the app?") == QMessageBox.Yes:
+            if QMessageBox.question(self, TITLE, self.lang("Cancel processing and close the app?")) == QMessageBox.Yes:
                 self.closing = True
                 self.runner.cancel()
             return
@@ -594,6 +665,7 @@ class Window(FramedWindow):
             event.ignore()
             return
         self.devices.stopped.set()
+        self.log_dialog.close()
         self.editor.stop_media()
         self.previews.cleanup()
         super().closeEvent(event)
@@ -612,10 +684,19 @@ class Window(FramedWindow):
         self.settings.set_device(self.devices.current)
         self.validate()
 
+    def show_console(self):
+        if self.log_dialog.isMinimized():
+            self.log_dialog.showNormal()
+        else:
+            self.log_dialog.show()
+        self.log_dialog.raise_()
+        self.log_dialog.activateWindow()
+
     def show_settings(self):
         self.editor.player.pause()
         dialog = Preferences(self, self.devices, self.shortcuts_path, self.editor.bindings)
         if dialog.exec():
+            self.set_language(dialog.language_code)
             self.apply_bindings(dialog.bindings)
             if self.editor.power_user != dialog.power_user.isChecked():
                 self.set_power_user(dialog.power_user.isChecked())

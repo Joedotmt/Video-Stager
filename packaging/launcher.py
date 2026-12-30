@@ -11,9 +11,12 @@ def self_test(packaged):
     os.environ["QT_QPA_PLATFORM"] = "offscreen"
     from PySide6.QtWidgets import QApplication
     from video_compressor.encoder import bundled_tool
+    from video_compressor.localization import CATALOG
     from video_compressor.window import Window
 
     app = QApplication([])
+    if "mt" not in CATALOG:
+        return 5
     if packaged:
         # Check the on-disk manifest and updater without contacting GitHub.
         from video_compressor.updates import installed_manager

@@ -19,14 +19,15 @@ from PySide6.QtGui import (QDesktopServices, QDragEnterEvent, QDragLeaveEvent,
 from PySide6.QtMultimedia import QAudioBufferOutput, QAudioFormat, QMediaPlayer
 from PySide6.QtTest import QTest
 from PySide6.QtWidgets import (QApplication, QFileDialog, QLabel, QLineEdit, QMessageBox,
-                               QPlainTextEdit, QPushButton)
+                               QPlainTextEdit, QPushButton, QToolButton)
 
 from video_compressor import BRAND
 from video_compressor.__main__ import configure_file_picker
 from video_compressor.devices import Device, RenderDevices
 from video_compressor.encoder import command, ffmpeg
+from video_compressor.localization import CATALOG, Language, read_catalog
 from video_compressor.model import AudioTrack, Crop, Cuts, Segment, Source
-from video_compressor.preferences import Preferences
+from video_compressor.preferences import LanguageDialog, Preferences
 from video_compressor.settings import display_size
 from video_compressor.shortcuts import Bindings, DEFAULT_TEXT
 from video_compressor.timeline import Timeline
@@ -169,6 +170,77 @@ class HeaderTests(QtTests):
         folder = tempfile.TemporaryDirectory()
         self.addCleanup(folder.cleanup)
         self.config = Path(folder.name)
+
+    def test_workspace_defaults_and_saved_opt_out(self):
+        window = Window(self.config)
+        self.addCleanup(window.close)
+        self.assertTrue(window.editor.power_user)
+        self.assertEqual(window.editor.workflows, ("Crop", "Scale"))
+        window.devices.finished.emit([], "")
+        dialog = Preferences(window, window.devices, window.shortcuts_path, window.editor.bindings)
+        self.assertTrue(dialog.power_user.isChecked())
+        dialog.power_user.setChecked(False)
+        dialog.set_language("mt")
+        dialog.accept()
+        restored = Window(self.config)
+        self.addCleanup(restored.close)
+        self.assertFalse(restored.editor.power_user)
+        self.assertEqual(restored.lang.code, "mt")
+        self.assertEqual(restored.open_button.text(), CATALOG["mt"]["Choose Video…"])
+        self.assertEqual(restored.drop_zone.findChild(QLabel, "title").text(), restored.lang("Drop a video here"))
+
+    def test_first_launch_language_chooser_remembers_the_selection(self):
+        window = Window(self.config)
+        self.addCleanup(window.close)
+        window.show()
+        choices = {}
+
+        def select():
+            dialog = self.app.activeModalWidget()
+            for option in dialog.findChildren(QToolButton):
+                choices[option.objectName()] = (option.text(), not option.icon().isNull())
+            option = dialog.findChild(QToolButton, "mt")
+            option.setFocus()
+            QTest.keyClick(option, Qt.Key_Return)
+            if dialog.isVisible():
+                dialog.reject()
+
+        QTimer.singleShot(20, select)
+        window.choose_initial_language()
+        self.assertEqual(choices["en"], ("English", True))
+        self.assertEqual(choices["mt"], ("Malti", True))
+        self.assertEqual(window.lang.code, "mt")
+        self.assertEqual(window.config.value("workspace/language"), "mt")
+        self.assertEqual(window.editor.tabs["Scale"].text(), window.lang("Scale"))
+        self.assertIn(window.lang("Fit preview"), window.editor.bound_buttons["fit_preview"].toolTip())
+        restored = Window(self.config)
+        self.addCleanup(restored.close)
+        with patch.object(LanguageDialog, "choose") as choose:
+            restored.choose_initial_language()
+            choose.assert_not_called()
+        self.assertEqual(restored.lang.code, "mt")
+
+    def test_dismissing_first_launch_keeps_current_language(self):
+        window = Window(self.config)
+        self.addCleanup(window.close)
+        default = window.lang.code
+        with patch.object(LanguageDialog, "choose", return_value=None) as choose:
+            window.choose_initial_language()
+            window.choose_initial_language()
+            choose.assert_called_once()
+        self.assertEqual(window.config.value("workspace/language"), default)
+
+    def test_translation_fallbacks(self):
+        path = self.config / "test.csv"
+        path.write_text('en,mt\n"Hello, {name}","Bonġu, {name}"\nBlank,\nTrack {n},Binarju {x}\n',
+                        encoding="utf-8-sig")
+        with patch("video_compressor.localization.CATALOG", read_catalog(path)):
+            lang = Language()
+            lang.code = "mt"
+            self.assertEqual(lang("Hello, {name}", name="Joe"), "Bonġu, Joe")
+            self.assertEqual(lang("Blank"), "Blank")
+            self.assertEqual(lang("Unknown"), "Unknown")
+            self.assertEqual(lang("Track {n}", n=2), "Track 2")
 
     @unittest.skipUnless((BRAND / "video-stager.svg").is_file(), "Build without app artwork")
     def test_application_icon_and_drop_zone(self):
@@ -397,6 +469,10 @@ class DesktopTests(QtTests):
 
     def setUp(self):
         self.config = self.folder / self._testMethodName
+        # Exercise the four individual workflows unless a test enables the combined layout.
+        config = QSettings(str(self.config / "settings.ini"), QSettings.IniFormat)
+        config.setValue("workspace/powerUser", False)
+        config.setValue("workspace/language", "en")
         self.w = Window(self.config)
         self.w.resize(1150, 795)
         self.w.show()
@@ -775,6 +851,61 @@ class DesktopTests(QtTests):
                 self.assertEqual(e.timeline.height(), height_before)
                 self.assertEqual(e.timeline.playhead, 15)
 
+    def test_language_switch_preserves_edit_and_encoder_state(self):
+        w, e, s = self.w, self.e, self.w.settings
+        w.devices.finished.emit([], "")
+
+        def choose(code, save=True):
+            def select():
+                picker = self.app.activeModalWidget()
+                picker.findChild(QToolButton, code).click()
+
+            def change():
+                dialog = self.app.activeModalWidget()
+                QTimer.singleShot(10, select)
+                dialog.language.click()
+                if save:
+                    dialog.accept()
+                else:
+                    dialog.reject()
+
+            QTimer.singleShot(20, change)
+            w.settings_button.click()
+            self.app.processEvents()
+
+        choose("mt", save=False)
+        self.assertEqual(w.lang.code, "en")
+        self.assertEqual(w.config.value("workspace/language"), "en")
+        choose("mt")
+        self.assertEqual(w.lang.code, "mt")
+        self.assertFalse(w.has_unexported_changes())
+        self.assertEqual(e.mark_in.text(), CATALOG["mt"]["Set In"])
+        self.assertEqual(e.timeline_menu.mark_in.text(), e.mark_in.text())
+        self.assertIn(w.lang("Set In at playhead"), e.mark_in.toolTip())
+        self.assertIn("I  /  Q", e.mark_in.toolTip())
+        self.assertEqual(w.header.filename.text(), self.source.name)
+        self.assertEqual(e.timeline.track_count, w.lang("1 audio track"))
+        self.assertEqual(e.timeline.audio_rows[0].label, w.lang("Audio"))
+        w.set_power_user(True)
+        e.seek(15)
+        e.mark(True)
+        s.codec.setCurrentIndex(1)
+        self.assertEqual(s.preset.currentData(), "medium")
+        s.preset.setCurrentIndex(1)
+        s.tune.setCurrentIndex(1)
+        self.assertEqual(s.tune.currentText(), w.lang("Animation"))
+        self.app.processEvents()
+        self.assertLessEqual(e.trim_bar.minimumSizeHint().width(), e.trim_bar.width())
+        edits = s.edit_state()
+        choose("en")
+        self.assertEqual(e.mark_in.text(), "Set In")
+        self.assertEqual(e.timeline_menu.mark_in.text(), "Set In")
+        self.assertEqual(e.timeline.playhead, 15)
+        self.assertEqual(e.label.text(), "Segment 1")
+        self.assertEqual(s.tune.currentText(), "Animation")
+        self.assertTrue(w.header.output.text().endswith("kbps video"))
+        self.assertEqual(s.edit_state(), edits)
+
     def test_power_user_setting_persists_and_shares_source_time(self):
         w, e = self.w, self.e
         w.devices.finished.emit([], "")
@@ -1005,10 +1136,14 @@ class DesktopTests(QtTests):
             dialog.console.click()
             dialog.reject()
 
-        with patch.object(w.log_dialog, "exec") as opened:
-            QTimer.singleShot(20, open_console)
-            w.settings_button.click()
-            opened.assert_called_once()
+        QTimer.singleShot(20, open_console)
+        w.settings_button.click()
+        self.assertTrue(w.log_dialog.isVisible())
+        self.assertFalse(w.log_dialog.isModal())
+        self.assertIsNone(self.app.activeModalWidget())
+        w.runner.log.emit("Still connected")
+        self.assertIn("Still connected", w.logs.toPlainText())
+        w.log_dialog.close()
         QTest.mouseClick(e.volume, Qt.LeftButton, pos=QPoint(e.volume.width() // 2, 1))
         self.assertAlmostEqual(e.volume.value(), 50, delta=2)
         e.volume.setValue(42)
@@ -1022,6 +1157,31 @@ class DesktopTests(QtTests):
         e.mute.click()
         self.assertEqual(e.volume.value(), 42)
         self.assertEqual(e.mute.icon().cacheKey(), icon)
+
+    def test_reset_icons_survive_layout_and_language_changes(self):
+        w, e, s = self.w, self.e, self.w.settings
+        w.devices.finished.emit([], "")
+        w.set_language("mt")
+        w.resize(1640, 960)
+        self.app.processEvents()
+        dialog = Preferences(w, w.devices, w.shortcuts_path, e.bindings)
+        resets = w.findChildren(QPushButton, "reset")
+        self.assertEqual(len(resets), 7)
+        for reset in resets:
+            self.assertFalse(reset.text())
+            self.assertFalse(reset.icon().isNull())
+            self.assertTrue(reset.toolTip())
+            self.assertEqual(reset.toolTip(), reset.accessibleName())
+        self.assertEqual(dialog.refresh.text(), w.lang("Refresh"))
+        self.assertEqual(dialog.power_user.text(), w.lang("Power user mode"))
+        e.seek(15)
+        e.mark(True)
+        e.clear_marks.click()
+        self.assertFalse(e.cuts.ranges)
+        s.speed.setText("2")
+        s.advanced.click()
+        next(b for b in resets if b.toolTip() == w.lang("Reset advanced options")).click()
+        self.assertEqual(s.speed.text(), "1")
 
     def test_small_window_keeps_controls_accessible(self):
         w, e, s = self.w, self.e, self.w.settings

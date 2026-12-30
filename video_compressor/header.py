@@ -143,12 +143,16 @@ class HeaderBar(QFrame):
         else:
             window.showMaximized()
 
+    def update_maximize(self):
+        window = self.window()
+        action = "Restore" if window.isMaximized() else "Maximize"
+        self.maximize.setAccessibleName(window.lang(action))
+        self.maximize.setToolTip(window.lang(action))
+        self.maximize.setIcon(window_icon(action))
+
     def eventFilter(self, obj, event):
         if event.type() == QEvent.WindowStateChange:
-            action = "Restore" if obj.isMaximized() else "Maximize"
-            self.maximize.setAccessibleName(action)
-            self.maximize.setToolTip(action)
-            self.maximize.setIcon(window_icon(action))
+            self.update_maximize()
             self.close_button.setStyleSheet("" if obj.isMaximized() or obj.isFullScreen() else "border-top-right-radius:9px")
         return False
 

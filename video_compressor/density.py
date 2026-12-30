@@ -96,11 +96,9 @@ def _trim(editor, level):
     editor.duration_caption.setContentsMargins(4 * level, 0, 0, 0)
     editor.length.setContentsMargins(0, 0, 4 * level, 0)
     fit = editor.timeline_zoom[-1]
-    fit.setText("Fit timeline" if level else "Fit")
     fit.setMinimumWidth(90 + 10 * level if level else 0)
     for action in (editor.mark_in, editor.mark_out):
         action.setMinimumWidth(67 + 8 * level if level else 0)
-    editor.clear_marks.setText("Reset cuts" if level else "Reset")
     editor.clear_marks.setVisible(not level or bool(editor.source and editor.cuts.ranges))
     editor.grip.setVisible(bool(level) and editor.uses_timeline)
     editor.arrange_trim(level)
@@ -135,10 +133,4 @@ def restyle(window, level):
         panel.layout().setSpacing(6 + 2 * level)
     for field in settings.findChildren(QLineEdit):
         field.setFixedWidth(100 + 10 * level)
-    canvas = editor.canvas
-    canvas.position_panels()
-    if canvas.model:
-        if canvas.automatic:
-            canvas.auto_fit()
-        else:
-            canvas.refresh()
+    window.layout_workspace()

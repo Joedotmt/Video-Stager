@@ -1,0 +1,254 @@
+en,mt
+Settings,Preferenzi
+Language,Lingwa
+Choose a language,Agħżel lingwa
+Power user mode,Naf x’qed nagħmel
+Keep the timeline and export settings visible in Crop and Scale.,Uri l-kronoloġija u l-għażliet tal-esportazzjoni f’Aqta’ u Iskala.
+Save,Issejvja
+Cancel,Ikkanċella
+Discard,Warrab
+&Yes,&Iva
+&No,&Le
+Open,Iftaħ
+Close,Agħlaq
+Minimize,Ċekken
+Maximize,Kabbar
+Restore,Irrestawra
+Console,Konsol
+Open Console,Iftaħ il-konsol
+Video Stager Home,Paġna ewlenija ta’ Video Stager
+Go to Home,Mur fil-paġna ewlenija
+Choose Video…,Agħżel vidjo…
+Choose Video,Agħżel vidjo
+Choose video,Agħżel vidjo
+Videos,Vidjows
+All files,Il-fajls kollha
+Drop a video here,Itlaq vidjo hawn
+or click to choose a file,jew ikklikkja biex tagħżel fajl
+Click to choose a file or drop a video anywhere in the window.,Ikklikkja biex tagħżel fajl jew itlaq vidjo fejn trid fit-tieqa.
+Open another video,Iftaħ vidjo ieħor
+Discard unsaved changes to {current} and open {next}?,Trid twarrab il-bidliet li ma ssejvjajtx f’{current} u tiftaħ {next}?
+Open folder,Iftaħ il-fowlder
+Dismiss message,Agħlaq il-messaġġ
+Timeline,Kronoloġija
+Crop,Aqta’
+Scale,Iskala
+Export,Esporta
+Export…,Esporta…
+Fit,Adatta
+Zoom out,Ċekken
+Zoom in,Kabbar
+Preview zoom percent,Żum tal-previżjoni f’perċentwal
+Width,Wisa’
+Height,Għoli
+Free,Ħieles
+Original,Oriġinali
+Keep ratio,Żomm il-proporzjon
+Reset crop,Irrisettja l-qtugħ
+Reset scale,Irrisettja l-iskala
+Crop X,Pożizzjoni X tal-qtugħ
+Crop Y,Pożizzjoni Y tal-qtugħ
+Crop width,Wisa’ tal-qtugħ
+Crop height,Għoli tal-qtugħ
+Output width,Wisa’ finali
+Output height,Għoli finali
+Playhead time,Ħin tal-indikatur
+Play or pause,Doqq jew waqqaf
+Mute preview,Itfi l-ħoss
+Unmute preview,Ixgħel il-ħoss
+Preview volume,Volum tal-previżjoni
+Preview volume {value}%,Volum tal-previżjoni {value}%
+Create preview,Oħloq previżjoni
+Show original,Uri l-oriġinal
+Use preview,Uża l-previżjoni
+Switch preview quality. Export always uses the source.,Ibdel il-kwalità tal-previżjoni. L-esportazzjoni dejjem tuża l-oriġinal.
+"Create a temporary, easier to seek copy. Export always uses the source.",Oħloq kopja temporanja li tista’ tinnaviga aktar malajr. L-esportazzjoni tuża l-oriġinal.
+Create a temporary copy with frequent keyframes.,Oħloq kopja temporanja b’keyframes frekwenti.
+Loading preview…,Qed tittella’ l-previżjoni…
+Playback unavailable. Use Create preview to make a compatible copy.,Ma jistax jintlagħab il-vidjo. Uża Oħloq previżjoni għal kopja kompatibbli.
+No segments to preview,M’hemmx partijiet x’tara
+Keep at least one segment to preview.,Żomm tal-inqas parti waħda għall-previżjoni.
+Seek video,Mur f’ħin ieħor fil-vidjo
+Video timeline,Kronoloġija tal-vidjo
+Resize timeline,Ibdel id-daqs tal-kronoloġija
+Resize track names,Aġġusta l-wisa’ tal-ismijiet
+Drag to resize track names. Double-click to restore automatic width.,Iġbed biex tbiddel il-wisa’ tal-ismijiet. Ikklikkja darbtejn għall-wisa’ awtomatiku.
+Scroll audio tracks,Skrollja l-binarji tal-awdjo
+Video,Vidjo
+{rate} kbps video,{rate} kbps vidjo
+Audio,Awdjo
+Audio {number},Awdjo {number}
+Play and export audio track {number},Doqq u esporta l-binarju tal-awdjo {number}
+No audio,Bla awdjo
+1 audio track,Awdjo wieħed
+{count} audio tracks,{count} binarji tal-awdjo
+{first}–{last} of {total},{first}–{last} minn {total}
+Waveform unavailable,Il-forma tal-mewġa mhix disponibbli
+Set In,Bidu
+Set Out,Tmiem
+Split,Aqsam
+Delete,Ħassar
+In,Minn
+Out,Sa
+Duration,Tul
+Segment {number},Parti {number}
+Selected segment,Parti magħżula
+Selected segment In,Bidu tal-parti magħżula
+Selected segment Out,Tmiem tal-parti magħżula
+Selected segment duration,Tul tal-parti magħżula
+Marked segments,Partijiet immarkati
+Choose whether the export keeps or removes the marked segments.,Agħżel jekk iżżommx jew tneħħix il-partijiet immarkati meta tesporta.
+Keep,Żomm
+Remove,Neħħi
+Keep marked,Żomm immarkati
+Remove marked,Neħħi mmarkati
+Skip cuts,Aqbeż
+Play only the parts that will appear in the export.,Doqq biss il-partijiet li se jiġu esportati.
+Clear trim points,Neħħi l-marki tal-qtugħ
+Export settings,Għażliet tal-esportazzjoni
+Target size,Daqs mixtieq
+Target size in MB,Daqs mixtieq f’MB
+Auto,Awto
+Automatic target size,Daqs awtomatiku
+"Estimate size from output dimensions, frame rate, duration and audio. Type a size to keep it fixed.","Stima d-daqs mid-dimensjonijiet, ir-rata tal-frejms, it-tul u l-awdjo. Daħħal daqs biex tiffissah."
+"Target size in decimal MB (1 MB = 1,000,000 bytes). Actual size may vary.","Daqs mixtieq f’MB deċimali (1 MB = 1,000,000 byte). Id-daqs finali jista’ jvarja."
+Approximate size,Daqs approssimattiv
+Estimated video bitrate,Bitrate stmat tal-vidjo
+Frame rate,Rata tal-frejms
+Source frame rate {rate} fps,Rata oriġinali ta’ {rate} fps
+Restore the source frame rate,Erġa’ uża r-rata oriġinali tal-frejms
+Include audio,Inkludi l-awdjo
+Reset audio settings,Irrisettja l-għażliet tal-awdjo
+Use the checkboxes beside the waveforms to choose tracks for playback and export.,Uża l-kaxxi ħdejn il-mewġ biex tagħżel l-awdjo għad-daqq u l-esportazzjoni.
+Audio bitrate per exported track,Bitrate tal-awdjo għal kull binarju esportat
+Bitrate per track,Bitrate għal kull binarju
+Estimated audio size,Daqs stmat tal-awdjo
+The audio portion of the estimated file size is independent of video resolution.,Id-daqs stmat tal-awdjo ma jiddependix mir-riżoluzzjoni tal-vidjo.
+Advanced options,Għażliet avvanzati
+Reset advanced options,Irrisettja l-għażliet avvanzati
+Codec,Codec
+Preset,Profil
+Tune for,Ottimizza għal
+Speed (×),Veloċità (×)
+Playback speed,Veloċità tad-daqq
+H.264 (Compatibility),H.264 (Kompatibbiltà)
+H.265 (Smaller files),H.265 (Fajls iżgħar)
+AV1 (Smallest files),AV1 (L-iżgħar fajls)
+Very fast,Mgħaġġel ħafna
+Fast,Mgħaġġel
+Balanced,Bilanċjat
+Slow,Bil-mod
+Highest quality,L-aqwa kwalità
+Very high quality,Kwalità għolja ħafna
+High quality,Kwalità għolja
+Quality,Kwalità
+Fastest,L-iktar mgħaġġel
+None,Xejn
+Film,Film
+Animation,Animazzjoni
+Grain,Granulazzjoni
+Stillimage,Stampa fissa
+GPU encoding uses hardware defaults.,Il-kodifikazzjoni bil-GPU tuża l-għażliet tal-ħardwer.
+Render device,Apparat għall-kodifikazzjoni
+Refresh,Aġġorna
+Check available GPUs and codecs,Iċċekkja l-GPUs u l-codecs disponibbli
+Details…,Dettalji…
+Show GPU encoder test results,Uri r-riżultati tat-testijiet tal-GPU
+Checking saved GPU…,Qed tiġi ċċekkjata l-GPU ssejvjata…
+Unavailable GPU,GPU mhux disponibbli
+Testing GPU encoders with FFmpeg…,Qed jiġu ttestjati l-kodifikaturi tal-GPU b’FFmpeg…
+This GPU is unavailable. Refresh the list or choose CPU to export.,Din il-GPU mhix disponibbli. Aġġorna l-lista jew agħżel is-CPU biex tesporta.
+GPU check failed. {error},Il-verifika tal-GPU falliet. {error}
+FFmpeg found no usable GPU encoders. CPU encoding is available.,FFmpeg ma sabx kodifikaturi tal-GPU li jistgħu jintużaw. Tista’ tuża s-CPU.
+FFmpeg checks for NVENC even when no NVIDIA card is listed.,FFmpeg jiċċekkja għal NVENC anki meta ma jkunx hemm kard NVIDIA fil-lista.
+Supported codecs,Codecs appoġġjati
+GPU encoder tests,Testijiet tal-kodifikaturi tal-GPU
+No GPU devices found.,Ma nstabet l-ebda GPU.
+Keyboard shortcuts,Taqsiriet tat-tastiera
+Restore default shortcuts,Irrisettja t-taqsiriet tat-tastiera
+Reload,Aġġorna
+Read shortcuts.txt again,Aġġorna t-taqsiriet minn shortcuts.txt
+Open shortcuts.txt,Iftaħ shortcuts.txt
+Disabled,Diżattivat
+Open video,Iftaħ vidjo
+Choose export location,Agħżel fejn tesporta
+Set In at playhead,Immarka l-bidu hawn
+Set Out at playhead,Immarka t-tmiem hawn
+Split at playhead,Aqsam hawn
+Delete selected segment,Ħassar il-parti magħżula
+Play or pause · hold and drag to pan,Doqq jew waqqaf · żomm u iġbed biex iċċaqlaq
+Previous frame,Frejm ta’ qabel
+Next frame,Frejm li jmiss
+Start of video,Bidu tal-vidjo
+End of video,Tmiem il-vidjo
+Zoom timeline in,Kabbar il-kronoloġija
+Zoom timeline out,Ċekken il-kronoloġija
+Fit timeline,Uri kollox
+Hand,Id
+Fit preview,Adatta l-previżjoni
+Select rectangle,Agħżel ir-rettangolu
+Deselect rectangle,Neħħi l-għażla tar-rettangolu
+Back 1 second or adjust rectangle left,Sekonda lura jew ċaqlaq ir-rettangolu lejn ix-xellug
+Forward 1 second or adjust rectangle right,Sekonda ’l quddiem jew ċaqlaq ir-rettangolu lejn il-lemin
+Adjust rectangle up,Mexxi r-rettangolu ’l fuq
+Adjust rectangle down,Mexxi r-rettangolu ’l isfel
+Back 5 seconds or adjust left ×10,5 sekondi lura jew mexxi lejn ix-xellug ×10
+Forward 5 seconds or adjust right ×10,5 sekondi ’l quddiem jew mexxi lejn il-lemin ×10
+Adjust up ×10,Mexxi ’l fuq ×10
+Adjust down ×10,Mexxi ’l isfel ×10
+Using default shortcuts. Check shortcuts.txt in Settings.,Qed jintużaw it-taqsiriet oriġinali. Iċċekkja shortcuts.txt fil-Preferenzi.
+Save will replace shortcuts.txt with the defaults. Click Reload to undo.,"Jekk tissejvja, shortcuts.txt jerġa’ lura għall-valuri oriġinali. Agħfas Aġġorna biex tikkanċella."
+The file changed on disk. Reload it before restoring defaults.,Il-fajl inbidel. Aġġornah qabel tirrisettja.
+Could not open {path},Ma setax jinfetaħ {path}
+Could not save preferences in settings.ini.,Ma setgħux jiġu ssejvjati l-preferenzi f’settings.ini.
+Reading video,Qed jinqara l-vidjo
+Reading the video timed out.,Il-ħin biex jinqara l-vidjo skada.
+Creating preview,Qed tinħoloq il-previżjoni
+Exporting,Qed jiġi esportat il-vidjo
+Export Video,Esporta l-vidjo
+MP4 video,Vidjo MP4
+{seconds} s elapsed,Għaddew {seconds} s
+Saved {file},Ġie ssejvjat {file}
+Cancelled.,Ikkanċellat.
+Cancel processing and close the app?,Trid twaqqaf l-ipproċessar u tagħlaq l-app?
+Checking the saved GPU…,Qed tiġi ċċekkjata l-GPU ssejvjata…
+The saved GPU is unavailable. Choose a render device in Settings.,Il-GPU ssejvjata mhix disponibbli. Agħżel apparat fil-Preferenzi.
+This GPU cannot encode {codec}. Change codec or choose CPU in Settings.,Din il-GPU ma tistax tikkodifika {codec}. Ibdel il-codec jew agħżel is-CPU fil-Preferenzi.
+Choose a local video file.,Agħżel fajl tal-vidjo lokali.
+Use an .mp4 filename.,Uża isem li jispiċċa b’.mp4.
+Choose a different file so the original video is preserved.,Agħżel fajl ieħor biex iżżomm il-vidjo oriġinali.
+Media processing failed.,L-ipproċessar tal-vidjo falla.
+The encoder produced an empty file.,Il-kodifikatur ħoloq fajl vojt.
+The file has no readable video or duration.,Il-vidjo jew it-tul tal-fajl ma jistax jinqara.
+Target too small. Increase the size or reduce the audio bitrate.,Id-daqs żgħir wisq. Kabbar id-daqs jew baxxi l-bitrate tal-awdjo.
+Reduce the output dimensions to 16384 pixels or less.,Naqqas id-dimensjonijiet għal 16384 pixel jew inqas.
+Enter a number or an arithmetic expression.,Daħħal numru jew espressjoni aritmetika.
+"Enter seconds, MM:SS.mmm or HH:MM:SS.mmm.","Daħħal sekondi, MM:SS.mmm jew HH:MM:SS.mmm."
+Minutes and seconds must be below 60.,Il-minuti u s-sekondi jridu jkunu inqas minn 60.
+Enter a valid time.,Daħħal ħin validu.
+Trim,Qtugħ
+Place In before the end.,Issettja l-bidu qabel it-tmiem.
+Place Out after the start.,Issettja t-tmiem wara l-bidu.
+Keep at least one frame and avoid overlapping segments.,Żomm tal-inqas frejm wieħed u evita li l-partijiet jikkoinċidu.
+These cuts remove the entire video. Keep at least one frame.,Dan il-qtugħ ineħħi l-vidjo kollu. Żomm tal-inqas frejm wieħed.
+The crop must fit the source and be at least 2 × 2 pixels.,Il-qtugħ irid ikun fil-vidjo u mill-inqas 2 × 2 pixels.
+Crop coordinates must be whole pixels.,Il-koordinati tal-qtugħ iridu jkunu pixels sħaħ.
+Point must be within the video.,Il-punt irid ikun fi ħdan il-vidjo.
+Output dimensions must be between 2 and 16384 pixels.,Id-dimensjonijiet iridu jkunu bejn 2 u 16384 pixel.
+Update…,Aġġorna…
+Check for Updates…,Fittex aġġornamenti…
+Checking for Updates…,Qed infittex aġġornamenti…
+Update to {version} and Restart…,Aġġorna għal {version} u erġa’ ibda…
+Video Stager {version} is up to date.,Video Stager {version} huwa aġġornat.
+Could not check or download updates from GitHub. Try again later.,Ma setgħux jinstabu jew jitniżżlu aġġornamenti minn GitHub. Erġa’ pprova aktar tard.
+Video Stager Updates,Aġġornamenti ta’ Video Stager
+Finish processing the video before restarting.,Spiċċa l-ipproċessar tal-vidjo qabel terġa’ tibda.
+Export your changes before restarting. Going Home keeps your edits open.,Esporta l-bidliet qabel terġa’ tibda. Il-paġna ewlenija żżomm il-bidliet tiegħek miftuħa.
+Close other copies of Video Stager before updating.,Agħlaq il-kopji l-oħra ta’ Video Stager qabel taġġorna.
+Move the AppImage to a writable folder and reopen it before updating.,Mexxi l-AppImage f’fowlder fejn tista’ tikteb u erġa’ iftaħha qabel taġġorna.
+Update Ready,Aġġornament lest
+Restart Video Stager to install version {version}?,Trid terġa’ tibda Video Stager biex tinstalla l-verżjoni {version}?
+Update and Restart,Aġġorna u erġa’ ibda
+Later,Iktar tard
+Update Failed,L-aġġornament falla
+Could not start the updater.,L-aġġornament ma setax jinbeda.

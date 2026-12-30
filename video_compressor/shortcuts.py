@@ -103,7 +103,7 @@ class Bindings:
                 buttons[action] = btn
                 label = self.label(action)
                 suffix = f" ({label})" if label else ""
-                btn.setToolTip(ACTIONS[action][0] + suffix)
+                btn.setToolTip(window.lang(ACTIONS[action][0]) + suffix)
         return buttons
 
 

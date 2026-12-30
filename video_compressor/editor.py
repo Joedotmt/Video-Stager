@@ -13,7 +13,7 @@ from .playback import PreviewAudio
 from .preview import Canvas
 from .shortcuts import Bindings
 from .timeline import SeekSlider, Timeline, TrackGrip
-from .widgets import ComboBox, VolumeSlider, button, field, row, time_font, transport_icon
+from .widgets import ComboBox, VolumeSlider, button, field, reset_button, row, time_font, transport_icon
 
 
 WORKFLOWS = {
@@ -168,8 +168,9 @@ class Editor(QWidget):
     notice = Signal(str)
     make_preview = Signal()
 
-    def __init__(self):
+    def __init__(self, lang):
         super().__init__()
+        self.lang = lang
         self.source = None
         self.bindings = Bindings()
         self.bound_buttons = {}
@@ -180,8 +181,8 @@ class Editor(QWidget):
         self.audio = PreviewAudio(self.player)
         self.loading = False
         self.player.setVideoSink(self.sink)
-        self.canvas = Canvas()
-        self.timeline = Timeline()
+        self.canvas = Canvas(lang)
+        self.timeline = Timeline(lang)
         self.seek_timer = QTimer(self, singleShot=True, interval=45)
         self.seek_timer.timeout.connect(self.send_seek)
         self.timeline.seek.connect(self.seek)
@@ -201,7 +202,7 @@ class Editor(QWidget):
         self.zoom_controls = self.tools()
         self.build_strip()
         layout.addWidget(self.canvas, 1)
-        self.scrubber = SeekSlider()
+        self.scrubber = SeekSlider(lang)
         self.scrubber.sliderMoved.connect(lambda frame: self.seek_display(frame, False))
         self.scrubber.sliderReleased.connect(self.finish_scrub)
         self.scrubber.valueChanged.connect(self.scrub_input)
@@ -217,7 +218,6 @@ class Editor(QWidget):
         tracks.addWidget(self.timeline)
         self.build_trim(tracks)
         self.scrubber.hide()
-        self.canvas.setMinimumWidth(self.trim_bar.minimumWidth())
         self.canvas.setMinimumHeight(190 + self.zoom_controls.sizeHint().height() + 141 + self.trim_bar.sizeHint().height())
         self.canvas.set_panels(self.zoom_controls, self.tracks)
         self.playback = self.transport()
@@ -226,6 +226,18 @@ class Editor(QWidget):
         self.player.errorOccurred.connect(self.preview_error)
         self.player.mediaStatusChanged.connect(self.media_status)
         QApplication.instance().installEventFilter(self)
+
+    def retranslate(self):
+        for index, name in enumerate(("Free", "Original")):
+            self.ratio.setItemText(index, self.lang(name))
+        if self.source and self.cuts.selection:
+            self.label.setText(self.lang("Segment {number}", number=self.cuts.selected + 1))
+        self.volume_caption(self.volume.value())
+        self.space_trim()
+        self.timeline.set_density(self.density)
+        self.timeline.update()
+        self.scrubber.update()
+        self.canvas.update()
 
     def navigation(self, logo, resume):
         group = QButtonGroup(self)
@@ -291,9 +303,9 @@ class Editor(QWidget):
         self.lock.toggled.connect(lambda checked: setattr(self.canvas, "locked", checked))
         x, y, w, h = self.crop_fields
         self.crop_strip = row("X", x, "Y", y, "Width", w, "Height", h, self.ratio,
-                              button("Reset", self.reset_crop), name="strip", margin=5)
+                              reset_button(self.reset_crop, "Reset crop"), name="strip", margin=5)
         self.scale_strip = row("Width", self.scale_fields[0], "Height", self.scale_fields[1], self.scale_result,
-                               self.lock, button("Reset", self.reset_scale), name="strip", margin=5)
+                               self.lock, reset_button(self.reset_scale, "Reset scale"), name="strip", margin=5)
         for widget in self.crop_fields + self.scale_fields:
             widget.setMinimumWidth(45)
         for strip in (self.crop_strip, self.scale_strip):
@@ -446,7 +458,7 @@ class Editor(QWidget):
         split = button("Split", self.split, binding="split")
         self.timeline_menu = TimelineMenu(self, split, delete)
         self.trim_actions = (self.mark_in, self.mark_out, split,
-                             button("Reset", self.reset_trim, "Clear trim points"))
+                             reset_button(self.reset_trim, "Clear trim points"))
         self.clear_marks = self.trim_actions[-1]
         self.timeline_zoom = (button("−", lambda: self.zoom_timeline(.5), binding="zoom_out"),
                               button("+", lambda: self.zoom_timeline(2), binding="zoom_in"),
@@ -500,9 +512,12 @@ class Editor(QWidget):
         # Otherwise controls jump back and forth during playback.
         room = self.width() - self.trim_bar.minimumWidth()
         compact = room < 110
-        for i, action in enumerate(("Keep", "Remove")):
-            self.mode.setItemText(i, action if compact else f"{action} marked")
-        self.mode.setFixedWidth(self.mode.fontMetrics().horizontalAdvance(self.mode.itemText(1)) + 41)
+        self.timeline_zoom[-1].setText(self.lang("Fit timeline" if self.density else "Fit"))
+        actions = ("Keep", "Remove") if compact else ("Keep marked", "Remove marked")
+        for i, action in enumerate(actions):
+            self.mode.setItemText(i, self.lang(action))
+        metrics = self.mode.fontMetrics()
+        self.mode.setFixedWidth(max(metrics.horizontalAdvance(self.mode.itemText(i)) for i in (0, 1)) + 41)
         self.trim_bar.layout().setSpacing(0 if self.density else 3 if compact else 5)
         self.label.setVisible(room >= 185)
         # Keep the center buttons stationary when a segment becomes selected.
@@ -578,11 +593,14 @@ class Editor(QWidget):
         if value:
             self.previous_volume = value
         self.audio.set_volume(value / 100)
-        tip = "Mute preview" if value else "Unmute preview"
         self.mute.setIcon(self.sound_icon if value else self.muted_icon)
+        self.volume_caption(value)
+
+    def volume_caption(self, value):
+        tip = self.lang("Mute preview" if value else "Unmute preview")
         self.mute.setToolTip(tip)
         self.mute.setAccessibleName(tip)
-        self.volume.setToolTip(f"Preview volume {value}%")
+        self.volume.setToolTip(self.lang("Preview volume {value}%", value=value))
 
     def toggle_mute(self):
         self.volume.setValue(0 if self.volume.value() else self.previous_volume)
@@ -848,7 +866,7 @@ class Editor(QWidget):
         self.inspector.setVisible(s is not None)
         seconds = self.source.seconds
         if s:
-            self.label.setText(f"Segment {self.cuts.selected + 1}")
+            self.label.setText(self.lang("Segment {number}", number=self.cuts.selected + 1))
             self.boundaries[0].setText(self.source.timecode(seconds(s.start)))
             self.boundaries[1].setText(self.source.timecode(seconds(s.end)))
             self.length.setText(self.source.timecode(seconds(s.end) - seconds(s.start)))

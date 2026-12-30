@@ -27,12 +27,14 @@ def main(*, packaged=False):
         app.setDesktopFileName(PACKAGE_ID if packaged else APP_ID)
     apply_theme(app)
     window = Window()
+    app.installTranslator(window.lang)
     if packaged:
         from .updates import installed_updater
 
         window.updates = installed_updater(window)
     app.setWindowIcon(window.windowIcon())
     window.showMaximized()
+    window.choose_initial_language()
     if len(app.arguments()) > 1:
         window.open_file(Path(app.arguments()[1]))
     return app.exec()

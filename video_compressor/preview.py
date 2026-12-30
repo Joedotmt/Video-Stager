@@ -15,8 +15,9 @@ class Canvas(QWidget):
     pause = Signal()
     panels_moved = Signal()
 
-    def __init__(self):
+    def __init__(self, lang):
         super().__init__()
+        self.lang = lang
         self.setMouseTracking(True)
         self.setFocusPolicy(Qt.StrongFocus)
         self.setMinimumHeight(190)
@@ -265,7 +266,7 @@ class Canvas(QWidget):
             if self.message:
                 p.setPen(Qt.white)
                 p.drawText(self.rect().adjusted(20, self.top_inset, -20 - self.right_inset, -self.bottom_inset),
-                           Qt.AlignCenter | Qt.TextWordWrap, self.message)
+                           Qt.AlignCenter | Qt.TextWordWrap, self.lang(self.message))
 
     def hit(self, point):
         if self.space or self.tool == "Hand":

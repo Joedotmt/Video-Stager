@@ -31,6 +31,7 @@ def freeze(ffmpeg, work):
         "--distpath", str(dist), "--exclude-module", "imageio_ffmpeg",
         "--add-data", f"{ROOT / 'LICENSE'}:licenses",
         "--add-data", f"{ROOT / 'THIRD_PARTY.md'}:licenses",
+        "--add-data", f"{ROOT / 'video_compressor' / 'locales.csv'}:video_compressor",
         "--add-data", f"{ffmpeg / 'LICENSE.txt'}:licenses/ffmpeg",
     ]
     if (BRAND / "video-stager.svg").is_file():

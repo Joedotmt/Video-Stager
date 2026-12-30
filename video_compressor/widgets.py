@@ -1,5 +1,5 @@
 """Common compact controls and the dark workspace palette."""
-from PySide6.QtCore import QPointF, Qt
+from PySide6.QtCore import QPointF, QSize, Qt
 from PySide6.QtGui import QColor, QFontDatabase, QIcon, QPainter, QPalette, QPen, QPixmap, QPolygonF
 from PySide6.QtSvg import QSvgRenderer
 from PySide6.QtWidgets import (QApplication, QComboBox, QFrame, QHBoxLayout, QLabel,
@@ -64,6 +64,7 @@ class ComboBox(QComboBox):
     def __init__(self):
         super().__init__()
         self.setView(QListView())
+        self.setSizeAdjustPolicy(QComboBox.AdjustToContents)
         self.view().setHorizontalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
         self.view().setMouseTracking(True)
 
@@ -78,15 +79,18 @@ class ComboBox(QComboBox):
             painter.drawPolyline(QPolygonF([QPointF(-4, -2), QPointF(0, 2), QPointF(4, -2)]))
 
 
-def transport_icon(path):
-    # The same glyphs as the web transport, with a light foreground on all platforms.
-    svg = ('<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24">'
-           f'<path fill="#eee" d="{path}"/></svg>')
-    pixmap = QPixmap(40, 40)
+def svg_icon(svg, width, height):
+    pixmap = QPixmap(width, height)
     pixmap.fill(Qt.transparent)
     with QPainter(pixmap) as painter:
         QSvgRenderer(svg.encode()).render(painter)
     return QIcon(pixmap)
+
+
+def transport_icon(path):
+    # The same glyphs as the web transport, with a light foreground on all platforms.
+    return svg_icon('<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24">'
+                    f'<path fill="#eee" d="{path}"/></svg>', 40, 40)
 
 
 def button(text, action, tip="", *, binding=None):
@@ -95,6 +99,15 @@ def button(text, action, tip="", *, binding=None):
     if binding:
         widget.setProperty("binding", binding)
     widget.setToolTip(tip)
+    return widget
+
+
+def reset_button(action, description):
+    widget = button("", action, description)
+    widget.setObjectName("reset")
+    widget.setAccessibleName(description)
+    widget.setIcon(transport_icon("M2 3h2.3v4A9.2 9.2 0 1 1 3 14h2.4A6.9 6.9 0 1 0 6.2 8.3H10v2.3H2z"))
+    widget.setIconSize(QSize(18, 18))
     return widget
 
 

@@ -6,6 +6,7 @@ from PySide6.QtCore import QEasingCurve, QPoint, QPointF, QRectF, QSignalBlocker
 from PySide6.QtGui import QColor, QContextMenuEvent, QFontMetrics, QPainter, QPen, QPixmap, QPolygonF, QRadialGradient
 from PySide6.QtWidgets import QCheckBox, QScrollBar, QSlider, QWidget
 
+from .localization import Language
 from .model import clamp, nearest
 from .motion import ViewMotion
 from .waveform import Waveform
@@ -31,8 +32,9 @@ def ruler_steps(source):
 class SeekSlider(QSlider):
     """Seek in the joined output, drawing a separate block for each retained piece."""
 
-    def __init__(self):
+    def __init__(self, lang):
         super().__init__(Qt.Horizontal, objectName="scrubber")
+        self.lang = lang
         self.ends = ()
         self.setAccessibleName("Seek video")
         self.setFixedHeight(42)
@@ -61,7 +63,7 @@ class SeekSlider(QSlider):
                 p.drawRect(box)
                 if box.width() >= 32:
                     p.setPen(QColor("#ecf3ff"))
-                    label = f"Segment {i}" if box.width() >= 108 else str(i)
+                    label = self.lang("Segment {number}", number=i) if box.width() >= 108 else str(i)
                     p.drawText(box.adjusted(10, 0, -4, 0), Qt.AlignVCenter, label)
                 offset = end
             x = 18 + self.value() * unit
@@ -199,13 +201,17 @@ class AudioRow(QCheckBox):
         self.setCursor(Qt.PointingHandCursor)
         self.setAttribute(Qt.WA_Hover)
         self.setChecked(track.index == 0)
+
+    def retranslate(self):
+        parent = self.parentWidget()
+        track = self.track
         name = track.title or track.language
         number = track.index + 1
         if name:
             self.label = f"{number}  {name}"
         else:
-            self.label = "Audio" if len(parent.source.audio_tracks) == 1 else f"Audio {number}"
-        description = f"Play and export audio track {number}"
+            self.label = parent.lang("Audio" if len(parent.audio_rows) == 1 else "Audio {number}", number=number)
+        description = parent.lang("Play and export audio track {number}", number=number)
         if name:
             description += f" · {name}"
         self.setAccessibleName(description)
@@ -317,8 +323,9 @@ class Timeline(QWidget):
     track_top = 34
     gap = 3
 
-    def __init__(self):
+    def __init__(self, lang=None):
         super().__init__()
+        self.lang = lang or Language()
         self.audio_rows = []
         self.density = 0
         self.extra = 0
@@ -413,11 +420,13 @@ class Timeline(QWidget):
         self.ruler_font = time_font()
         self.ruler_font.setPointSizeF(max(8, self.ruler_font.pointSizeF() - 1) + level)
         total = len(self.audio_rows)
-        self.track_count = "No audio" if not total else "1 audio track" if total == 1 else f"{total} audio tracks"
+        count = "No audio" if not total else "1 audio track" if total == 1 else "{count} audio tracks"
+        self.track_count = self.lang(count, count=total)
         self.min_labels = max(100, QFontMetrics(self.caption_font).horizontalAdvance(self.track_count) + 24)
         self.auto_labels = self.min_labels
         for row in self.audio_rows:
             # Newly created checkboxes inherit the workspace font at polish time.
+            row.retranslate()
             row.ensurePolished()
             width = self.label_left + row.fontMetrics().horizontalAdvance(row.label) + 12
             self.auto_labels = max(self.auto_labels, width)
@@ -492,7 +501,8 @@ class Timeline(QWidget):
         self.visible_rows = self.audio_rows[first:first + self.track_scroll.pageStep()]
         total = len(self.audio_rows)
         if len(self.visible_rows) < total:
-            self.audio_summary = f"{first + 1}–{first + len(self.visible_rows)} of {total}"
+            self.audio_summary = self.lang("{first}–{last} of {total}", first=first + 1,
+                                           last=first + len(self.visible_rows), total=total)
         else:
             self.audio_summary = self.track_count
         self.setAccessibleDescription(self.audio_summary)
@@ -641,7 +651,7 @@ class Timeline(QWidget):
     def _draw_waveform(self, p, width, row):
         if width <= 0:
             return
-        key = (width, self.audio_height, self.pps, self.offset)
+        key = (width, self.audio_height, self.pps, self.offset, self.lang.code)
         if row.cache is None or row.cache[0] != key:
             image = QPixmap(width, self.audio_height)
             image.fill(QColor("#213b39"))
@@ -663,7 +673,7 @@ class Timeline(QWidget):
                         wave.drawLine(x, mid - height, x, mid + height)
                 if row.finished and not row.waveform.levels[0]:
                     wave.setPen(QColor("#bdbdbd"))
-                    wave.drawText(image.rect(), Qt.AlignCenter, "Waveform unavailable")
+                    wave.drawText(image.rect(), Qt.AlignCenter, self.lang("Waveform unavailable"))
             row.cache = (key, image)
         if not row.isChecked():
             p.setOpacity(.64)
@@ -681,7 +691,7 @@ class Timeline(QWidget):
             p.setPen(QColor("#dedede"))
             video_height = self.video_bottom - self.track_top
             p.drawText(self.label_left, self.track_top, labels - self.label_left, video_height,
-                       Qt.AlignLeft | Qt.AlignVCenter, "Video")
+                       Qt.AlignLeft | Qt.AlignVCenter, self.lang("Video"))
             p.setFont(self.caption_font)
             p.setPen(QColor("#bdbdbd" if self.track_scroll.isHidden() else "#f2cb96"))
             p.drawText(0, self.track_bottom, labels, self.height() - self.track_bottom, Qt.AlignCenter,
@@ -721,7 +731,7 @@ class Timeline(QWidget):
                     text = str(i + 1)
                     if self.density and rect.width() >= 230:
                         duration = self.source.seconds(segment.end) - self.source.seconds(segment.start)
-                        text = f"Segment {i + 1}   {self.source.timecode(duration)}"
+                        text = self.lang("Segment {number}", number=i + 1) + "   " + self.source.timecode(duration)
                     p.drawText(rect.adjusted(14 + self.density * 4, 0, -14, 0), Qt.AlignVCenter, text)
                 for x, direction in ((left, 1), (right, -1)):
                     if self.gutter <= x <= self.gutter + width:

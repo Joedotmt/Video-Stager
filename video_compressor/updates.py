@@ -81,6 +81,7 @@ class UpdateController(QObject):
     def __init__(self, window, manager, cache):
         super().__init__(window)
         self.window = window
+        self.lang = window.lang
         self.manager = manager
         self.pending = None
         self.restart_requested = False
@@ -90,7 +91,7 @@ class UpdateController(QObject):
         self.instance.setStaleLockTime(0)
         self.instance.tryLock(0)
 
-        self.action = QAction("Check for Updates…", self)
+        self.action = QAction(self.lang("Check for Updates…"), self)
         self.action.triggered.connect(lambda: self.check(manual=True))
         window.header.update_button.clicked.connect(self.offer_restart)
         self.worker = QProcess(self)
@@ -105,6 +106,14 @@ class UpdateController(QObject):
         self.startup.timeout.connect(self.check)
         self.startup.start(2000)
 
+    def retranslate(self):
+        if self.pending is not None:
+            label = self.lang("Update to {version} and Restart…", version=self.pending.Version)
+            self.window.header.update_button.setToolTip(label)
+        else:
+            label = self.lang("Check for Updates…" if self.action.isEnabled() else "Checking for Updates…")
+        self.action.setText(label)
+
     def check(self, manual=False):
         self.startup.stop()
         if self.pending is not None:
@@ -115,7 +124,7 @@ class UpdateController(QObject):
             return
         self.manual = manual
         self.action.setEnabled(False)
-        self.action.setText("Checking for Updates…")
+        self.retranslate()
         self.timeout.start(30 * 60 * 1000)
         self.worker.start(sys.executable, ["--download-update"])
 
@@ -126,7 +135,7 @@ class UpdateController(QObject):
     def _finished(self, code, status):
         self.timeout.stop()
         self.action.setEnabled(True)
-        self.action.setText("Check for Updates…")
+        self.retranslate()
         if status == QProcess.NormalExit and code == UPDATE_READY:
             try:
                 asset = self.manager.get_update_pending_restart()
@@ -134,19 +143,17 @@ class UpdateController(QObject):
                 asset = None
             if asset is not None and asset.PackageId == PACKAGE_ID:
                 self.pending = asset
-                label = f"Update to {asset.Version} and Restart…"
-                self.action.setText(label)
-                self.window.header.update_button.setToolTip(label)
+                self.retranslate()
                 self.window.header.update_button.show()
                 if self.manual:
                     self.offer_restart()
                 return
         if self.manual:
             if status == QProcess.NormalExit and code == 0:
-                message = f"Video Stager {QApplication.applicationVersion()} is up to date."
+                message = self.lang("Video Stager {version} is up to date.", version=QApplication.applicationVersion())
             else:
-                message = "Could not check or download updates from GitHub. Try again later."
-            QMessageBox.information(self.window, "Video Stager Updates", message)
+                message = self.lang("Could not check or download updates from GitHub. Try again later.")
+            QMessageBox.information(self.window, self.lang("Video Stager Updates"), message)
 
     def _can_restart(self):
         window = self.window
@@ -161,7 +168,7 @@ class UpdateController(QObject):
             message = "Move the AppImage to a writable folder and reopen it before updating."
         else:
             return True
-        QMessageBox.information(window, "Update Ready", message)
+        QMessageBox.information(window, self.lang("Update Ready"), self.lang(message))
         return False
 
     def _another_instance(self):
@@ -180,13 +187,13 @@ class UpdateController(QObject):
         if self.pending is None or self.restart_requested or not self._can_restart():
             return
         box = QMessageBox(self.window)
-        box.setWindowTitle("Update Ready")
+        box.setWindowTitle(self.lang("Update Ready"))
         box.setTextFormat(Qt.PlainText)
-        box.setText(f"Restart Video Stager to install version {self.pending.Version}?")
+        box.setText(self.lang("Restart Video Stager to install version {version}?", version=self.pending.Version))
         if self.pending.NotesMarkdown:
             box.setDetailedText(self.pending.NotesMarkdown)
-        restart = box.addButton("Update and Restart", QMessageBox.AcceptRole)
-        box.setDefaultButton(box.addButton("Later", QMessageBox.RejectRole))
+        restart = box.addButton(self.lang("Update and Restart"), QMessageBox.AcceptRole)
+        box.setDefaultButton(box.addButton(self.lang("Later"), QMessageBox.RejectRole))
         box.exec()
         if box.clickedButton() is restart:
             self.restart_requested = True
@@ -204,7 +211,8 @@ class UpdateController(QObject):
             try:
                 self.manager.wait_exit_then_apply_updates(self.pending, silent=True, restart=True)
             except Exception as exc:
-                QMessageBox.warning(self.window, "Update Failed", f"Could not start the updater.\n\n{exc}")
+                QMessageBox.warning(self.window, self.lang("Update Failed"),
+                                    self.lang("Could not start the updater.") + f"\n\n{exc}")
                 return False
             finally:
                 os.environ.pop("PYINSTALLER_RESET_ENVIRONMENT", None)

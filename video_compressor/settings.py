@@ -5,7 +5,9 @@ from PySide6.QtWidgets import (QCheckBox, QFrame, QGridLayout, QHBoxLayout,
 
 from .encoder import AV1_PRESETS, BITS_PER_MB, PRESETS, TUNES, expression, plan
 from .model import display_fps
-from .widgets import ComboBox, button, field, row
+from .widgets import ComboBox, field, reset_button, row
+
+CODEC_LABELS = ("H.264 (Compatibility)", "H.265 (Smaller files)", "AV1 (Smallest files)")
 
 
 def display_size(mb):
@@ -22,6 +24,7 @@ class Settings(QWidget):
         # A click on empty space commits the active field just like Tab or Enter.
         self.setFocusPolicy(Qt.ClickFocus)
         self.editor = editor
+        self.lang = editor.lang
         self.device = None
         self.target = field("Target size in MB", 100)
         self.auto_target = QCheckBox("Auto")
@@ -44,7 +47,7 @@ class Settings(QWidget):
         self.audio_size = QLabel()
         self.audio_size.setToolTip("The audio portion of the estimated file size is independent of video resolution.")
         self.codec, self.preset, self.tune = ComboBox(), ComboBox(), ComboBox()
-        for label, key in zip(("H.264 (Compatibility)", "H.265 (Smaller files)", "AV1 (Smallest files)"), TUNES):
+        for label, key in zip(CODEC_LABELS, TUNES):
             self.codec.addItem(label, key)
         self.codec.currentIndexChanged.connect(self.encoder_options)
         self.preset.currentIndexChanged.connect(lambda: self.changed.emit())
@@ -59,9 +62,9 @@ class Settings(QWidget):
         layout.addWidget(self.panel("Target size", self.auto_target, [
             ("Approximate size", self.target, "MB"), ("Estimated video bitrate", self.bitrate, "")]))
         layout.addWidget(row(QLabel("Frame rate", objectName="heading"), None, self.fps, "fps",
-                             button("Reset", self.reset_fps, "Restore the source frame rate"),
+                             reset_button(self.reset_fps, "Restore the source frame rate"),
                              name="panel", margin=7))
-        self.audio_panel = self.panel(self.audio, button("Reset", self.reset_audio), [
+        self.audio_panel = self.panel(self.audio, reset_button(self.reset_audio, "Reset audio settings"), [
             ("Bitrate per track", self.audio_kbps, "kbps"), ("Estimated audio size", self.audio_size, "")])
         layout.addWidget(self.audio_panel)
         layout.addWidget(self.advanced_panel())
@@ -70,7 +73,19 @@ class Settings(QWidget):
     def preferred_width(self):
         # Reserve space for the codec list even when Advanced options is closed.
         return max(306, self.sizeHint().width(),
-                   self.codec.sizeHint().width() + self.fontMetrics().horizontalAdvance("Codec") + 58)
+                   self.codec.sizeHint().width() + self.fontMetrics().horizontalAdvance(self.lang("Codec")) + 58)
+
+    def retranslate(self):
+        for index, name in enumerate(CODEC_LABELS):
+            self.codec.setItemText(index, self.lang(name))
+        for index, name in enumerate(self.presets()):
+            self.preset.setItemText(index, self.lang(name))
+        for index in range(self.tune.count()):
+            self.tune.setItemText(index, self.lang(self.tune.itemData(index).capitalize() or "None"))
+        self.set_device(self.device)
+        if self.editor.source:
+            self.audio_caption()
+            self.fps_caption()
 
     @staticmethod
     def commit_number(field):
@@ -111,7 +126,7 @@ class Settings(QWidget):
         self.advanced = QToolButton(text="Advanced options", checkable=True, objectName="advanced")
         self.advanced.setToolButtonStyle(Qt.ToolButtonTextBesideIcon)
         self.advanced.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Fixed)
-        reset = button("Reset", self.reset_advanced)
+        reset = reset_button(self.reset_advanced, "Reset advanced options")
         header = QHBoxLayout()
         header.addWidget(self.advanced)
         header.addWidget(reset)
@@ -138,17 +153,19 @@ class Settings(QWidget):
         expand(False)
         return panel
 
+    def presets(self):
+        return AV1_PRESETS if self.codec.currentData() == "libaom-av1" else PRESETS
+
     def encoder_options(self):
-        codec = self.codec.currentData()
-        av1 = codec == "libaom-av1"
+        presets = self.presets()
         self.preset.clear()
-        for label, value in (AV1_PRESETS if av1 else PRESETS).items():
-            self.preset.addItem(label, value)
-        self.preset.setCurrentText("Balanced")
+        for label, value in presets.items():
+            self.preset.addItem(self.lang(label), value)
+        self.preset.setCurrentIndex(self.preset.findData(presets["Balanced"]))
         self.tune.clear()
-        self.tune.addItem("None", "")
-        for value in TUNES[codec]:
-            self.tune.addItem(value.capitalize(), value)
+        self.tune.addItem(self.lang("None"), "")
+        for value in TUNES[self.codec.currentData()]:
+            self.tune.addItem(self.lang(value.capitalize()), value)
         self.set_device(self.device)
         self.changed.emit()
 
@@ -156,7 +173,7 @@ class Settings(QWidget):
         self.device = device
         self.preset.setEnabled(not device)
         self.tune.setEnabled(not device and self.codec.currentData() != "libaom-av1")
-        hint = "GPU encoding uses hardware defaults." if device else ""
+        hint = self.lang("GPU encoding uses hardware defaults.") if device else ""
         self.preset.setToolTip(hint)
         self.tune.setToolTip(hint)
 
@@ -180,17 +197,26 @@ class Settings(QWidget):
         selected = timeline.selected_audio
         if selected:
             self.last_selection = selected
-        total = len(timeline.audio_rows)
         with QSignalBlocker(self.audio):
             self.audio.setChecked(bool(selected))
-            self.audio.setText(f"Include audio ({len(selected)}/{total})" if total > 1 else "Include audio")
+            self.audio_caption()
         self.audio_kbps.setEnabled(bool(selected))
         self.audio_panel.body.setVisible(bool(selected))
         self.changed.emit()
 
+    def audio_caption(self):
+        timeline = self.editor.timeline
+        total = len(timeline.audio_rows)
+        count = f" ({len(timeline.selected_audio)}/{total})" if total > 1 else ""
+        self.audio.setText(self.lang("Include audio") + count)
+
     def set_frame_rate(self, text):
         self.frame_rate = text
         self.changed.emit()
+
+    def fps_caption(self):
+        rate = str(self.editor.source.fps).removesuffix(".0")
+        self.fps.setToolTip(self.lang("Source frame rate {rate} fps", rate=rate))
 
     def reset_fps(self):
         # Rounding the label must not change the default export rate.
@@ -198,7 +224,7 @@ class Settings(QWidget):
         rate = str(fps).removesuffix(".0")
         with QSignalBlocker(self.fps):
             self.fps.setText(display_fps(fps))
-        self.fps.setToolTip(f"Source frame rate {rate} fps")
+        self.fps_caption()
         self.set_frame_rate(rate)
 
     def load(self):
@@ -221,7 +247,7 @@ class Settings(QWidget):
         self.audio_size.setText("—")
         if editor.errors:
             key = next(iter(editor.errors))
-            raise ValueError(f"{key} — {editor.errors[key]}")
+            raise ValueError(f"{self.lang(key)} — {self.lang(editor.errors[key])}")
         target = None if self.auto_target.isChecked() else self.target.text()
         job = plan(editor.model, editor.cuts, target=target, fps=self.frame_rate,
                    speed=self.speed.text(), audio_kbps=self.audio_kbps.text(), audio_indices=editor.timeline.selected_audio,
