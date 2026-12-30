@@ -15,16 +15,18 @@ def nearest(n):
     return math.floor(n + 0.5)
 
 
-def timecode(seconds):
+def timecode(seconds, *, hours=True):
     seconds, ms = divmod(nearest(max(0, seconds) * 1000), 1000)
     minutes, s = divmod(seconds, 60)
+    if not hours:
+        return f"{minutes:02}:{s:02}.{ms:03}"
     h, m = divmod(minutes, 60)
     return f"{h:02}:{m:02}:{s:02}.{ms:03}"
 
 
 def parse_time(text):
     if not re.fullmatch(r"[0-9]+(?::[0-9]{1,2}){0,2}(?:\.[0-9]+)?", text.strip()):
-        raise ValueError("Use seconds or HH:MM:SS.mmm.")
+        raise ValueError("Enter seconds, MM:SS.mmm or HH:MM:SS.mmm.")
     first, *parts = map(float, text.split(":"))
     for value in parts:
         if value >= 60:
@@ -64,6 +66,10 @@ class Source:
 
     def seconds(self, frame):
         return min(max(0, frame) / self.fps, self.duration)
+
+    def timecode(self, seconds):
+        # A slowed export can run longer than an hour even with a short source.
+        return timecode(seconds, hours=self.duration >= 3600 or seconds >= 3600)
 
 
 @dataclass
@@ -127,8 +133,8 @@ class Cuts:
                     self.trailing_in = True
                 self.ranges[i:i + 1] = [Segment(segment.start, frame), Segment(frame, segment.end)]
                 self.selected = i + 1
-                return
-        raise ValueError("Move the playhead inside a segment to split it.")
+                return True
+        return False
 
     def delete(self):
         if self.selected is not None:

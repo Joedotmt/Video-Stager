@@ -3,23 +3,22 @@ from pathlib import Path
 import tempfile
 import time
 
-from PySide6.QtCore import QEvent, QMimeDatabase, QPoint, QRectF, QSize, QStandardPaths, Qt, QTimer, QUrl
+from PySide6.QtCore import QEvent, QMimeDatabase, QPoint, QRectF, QSettings, QSize, QStandardPaths, Qt, QTimer, QUrl
 from PySide6.QtGui import QDesktopServices, QIcon, QPainterPath, QRegion, QShortcut
-from PySide6.QtWidgets import (QApplication, QDialog, QFileDialog, QFrame, QLabel, QMenu,
+from PySide6.QtWidgets import (QApplication, QDialog, QFileDialog, QFrame, QLabel,
                                QMessageBox, QPlainTextEdit, QProgressBar, QPushButton, QScrollArea,
                                QStackedWidget, QVBoxLayout, QWidget)
 
-from . import BRAND
+from . import BRAND, density
 from .devices import CODECS, RenderDevices
 from .editor import Editor
 from .encoder import BYTES_PER_MB, command, preview_command
 from .header import FramedWindow, HeaderBar
-from .model import timecode
 from .preferences import Preferences
 from .process import MediaProcess
 from .settings import Settings, display_size
 from .shortcuts import Bindings, read_shortcuts
-from .widgets import button, flexible_label, row, transport_icon
+from .widgets import button, flexible_label, row, time_font, transport_icon
 
 TITLE = "Video Stager"
 VIDEO_SUFFIXES = ".mp4 .mkv .webm .mov .avi .m4v .mts .m2ts .ts .wmv .mpg .mpeg .flv .ogv .mxf".split()
@@ -57,6 +56,7 @@ class DropZone(QPushButton):
 class ExportPanel(QFrame):
     def __init__(self, canvas, settings, export_button):
         super().__init__(canvas, objectName="exportPanel")
+        self.setFocusPolicy(Qt.ClickFocus)
         self.settings = settings
         self.setAttribute(Qt.WA_NoMousePropagation)
         self.setCursor(Qt.ArrowCursor)
@@ -90,8 +90,9 @@ class ExportPanel(QFrame):
         if self.isHidden():
             return
         canvas = self.parentWidget()
-        inset = 14
-        width = max(328, self.settings.preferred_width() + self.scroll.verticalScrollBar().sizeHint().width() + 6)
+        inset = 14 + 4 * canvas.density
+        scrollbar = self.scroll.verticalScrollBar().sizeHint().width()
+        width = max(328 + 46 * canvas.density, self.settings.preferred_width() + scrollbar + 6)
         body_height = self.settings.sizeHint().height()
         height = body_height + self.title.sizeHint().height() + self.footer.sizeHint().height() + 6
         width = min(width, canvas.width() - 2 * inset)
@@ -136,12 +137,14 @@ class Window(FramedWindow):
         self.timer.timeout.connect(self.validate)
         self.log_dialog = QDialog(self)
         self.log_dialog.resize(780, 400)
-        self.log_dialog.setWindowTitle("Processing Details")
+        self.log_dialog.setWindowTitle("Console")
         self.logs = QPlainTextEdit(readOnly=True)
+        self.logs.setFont(time_font())
         self.logs.setMaximumBlockCount(400)
         QVBoxLayout(self.log_dialog).addWidget(self.logs)
         self.runner.log.connect(self.logs.appendPlainText)
         root = QWidget()
+        root.setFocusPolicy(Qt.ClickFocus)
         root.setCursor(Qt.ArrowCursor)
         self.setCentralWidget(root)
         self.drop_overlay = QFrame(root, objectName="dropOverlay")
@@ -150,20 +153,22 @@ class Window(FramedWindow):
         layout = QVBoxLayout(root)
         layout.setContentsMargins(0, 0, 0, 0)
         layout.setSpacing(0)
-        self.menu_button = QPushButton(objectName="appMenu")
-        self.menu_button.setAccessibleName("Menu")
-        self.menu_button.setToolTip("Menu")
-        self.menu_button.setIcon(transport_icon("M3 5h18v2H3z M3 11h18v2H3z M3 17h18v2H3z"))
-        menu = QMenu(self.menu_button)
-        menu.addAction("Processing Details", self.log_dialog.show)
-        menu.addAction("Settings", self.show_settings)
-        self.menu_button.setMenu(menu)
+        self.settings_button = button("", self.show_settings, binding="settings")
+        self.settings_button.setObjectName("settingsCog")
+        self.settings_button.setAccessibleName("Settings")
+        self.settings_button.setCursor(Qt.PointingHandCursor)
+        self.settings_button.setIcon(transport_icon(
+            "M10 1h4l.5 2.8 2 .9 2.4-1.6 2 2-1.6 2.4.9 2L23 10v4l-2.8.5-.9 2 1.6 2.4-2 2-2.4-1.6-2 .9L14 23h-4"
+            "l-.5-2.8-2-.9-2.4 1.6-2-2 1.6-2.4-.9-2L1 14v-4l2.8-.5.9-2-1.6-2.4 2-2 2.4 1.6 2-.9z"
+            "M12 7.5a4.5 4.5 0 1 0 0 9 4.5 4.5 0 1 0 0-9z"))
+        self.settings_button.setIconSize(QSize(18, 18))
+        self.settings_button.setFixedSize(36, 32)
         self.export_button = button("Export…", self.export, binding="export")
         self.export_button.setObjectName("primary")
         self.export_button.setEnabled(False)
         self.cancel = button("Cancel", lambda: self.runner.cancel())
         self.cancel.hide()
-        self.header = HeaderBar(self, self.menu_button, self.cancel)
+        self.header = HeaderBar(self, self.cancel)
         self.header.logo.clicked.connect(self.go_home)
         self.header.filename.setText(TITLE)
         layout.addWidget(self.header)
@@ -187,15 +192,20 @@ class Window(FramedWindow):
         QVBoxLayout(self.home_page).addWidget(self.drop_zone, alignment=Qt.AlignCenter)
         self.pages.addWidget(self.home_page)
         self.pages.addWidget(self.editor)
-        self.pages.currentChanged.connect(self.place_preview_button)
+        self.pages.currentChanged.connect(self.page_changed)
         layout.addWidget(self.pages, 1)
         self.navigation = self.editor.navigation(self.go_home, self.resume)
+        self.navigation.layout().insertSpacing(0, 41)
+        self.navigation.layout().addWidget(self.settings_button)
         layout.addWidget(self.navigation)
         self.home_button = self.editor.home
-        for i, tab in enumerate(self.editor.tabs.values(), 1):
-            jump = QShortcut(f"Ctrl+{i}", self.home_page)
+        self.tab_shortcuts = {}
+        for name in self.editor.tabs:
+            jump = QShortcut(self.home_page)
+            self.tab_shortcuts[name] = jump
             jump.setContext(Qt.WidgetWithChildrenShortcut)
-            jump.activated.connect(tab.click)
+            jump.setProperty("binding", "tab_" + name.lower())
+            jump.activated.connect(lambda page=name: self.resume(page))
         self.busy(None)
         self.editor.changed.connect(self.dirty)
         self.editor.notice.connect(self.message)
@@ -204,6 +214,7 @@ class Window(FramedWindow):
         self.shortcuts = {}
         for name, callback in (("open", self.choose), ("export", self.export), ("settings", self.show_settings)):
             shortcut = QShortcut(self)
+            shortcut.setProperty("binding", name)
             shortcut.activated.connect(callback)
             self.shortcuts[name] = shortcut
         if config_dir is None:
@@ -212,6 +223,8 @@ class Window(FramedWindow):
             previous = config_dir.with_name("Video Compressor")
             if not config_dir.exists() and previous.is_dir():
                 config_dir = previous
+        self.config = QSettings(str(config_dir / "settings.ini"), QSettings.IniFormat)
+        self.set_power_user(self.config.value("workspace/powerUser", False, bool))
         self.shortcuts_path = config_dir / "shortcuts.txt"
         try:
             bindings = Bindings(read_shortcuts(self.shortcuts_path))
@@ -219,7 +232,7 @@ class Window(FramedWindow):
             bindings = Bindings()
             self.message("Using default shortcuts. Check shortcuts.txt in Settings.", True)
         self.apply_bindings(bindings)
-        self.devices = RenderDevices(config_dir)
+        self.devices = RenderDevices(self.config)
         self.devices.changed.connect(self.device_changed)
         if self.devices.selected:
             self.devices.refresh()
@@ -233,13 +246,34 @@ class Window(FramedWindow):
         self.status.setStyleSheet("color:#ffab91" if error else "color:#bbb")
         self.notification.setVisible(bool(text))
 
+    def set_power_user(self, enabled):
+        editor = self.editor
+        editor.power_user = enabled
+        names = editor.workflows
+        for name, tab in editor.tabs.items():
+            visible = name in names
+            tab.setVisible(visible)
+            shortcut = self.tab_shortcuts[name]
+            shortcut.setEnabled(visible)
+            if visible:
+                key = f"Ctrl+{names.index(name) + 1}"
+                shortcut.setKey(key)
+                tab.setToolTip(f"{name} ({key})")
+        if self.path:
+            name = editor.workflow if editor.workflow in names else names[0]
+            editor.show_workflow(name, relayout=True)
+            if self.pages.currentWidget() is self.home_page:
+                self.home_button.setChecked(True)
+                self.drop_zone.setFocus()
+
     def show_workflow(self, name):
-        exporting = name == "Export"
+        exporting = self.editor.power_user or name == "Export"
         self.export_panel.setVisible(exporting)
         if not exporting:
             self.editor.canvas.reserve_right(0)
-        self.header.output.setVisible(exporting)
-        self.header.outputinfo.setVisible(exporting)
+        elif not self.export_panel.isVisible():
+            self.export_panel.place()
+        self.page_changed()
 
     def dirty(self):
         if self.path and not self.task:
@@ -261,7 +295,7 @@ class Window(FramedWindow):
             if device and job.codec not in device.codecs:
                 raise ValueError(f"This GPU cannot encode {CODECS[job.codec]}. Change codec or choose CPU in Settings.")
             self.header.output.setText(f"MP4   ·   {job.video_bps / 1000:,.0f} kbps video")
-            self.header.outputinfo.set_details(job.size, job.fps, timecode(job.duration),
+            self.header.outputinfo.set_details(job.size, job.fps, self.editor.source.timecode(job.duration),
                                                f"≈ {display_size(job.target_mb)}")
             self.message("")
             self.export_button.setEnabled(True)
@@ -299,8 +333,6 @@ class Window(FramedWindow):
         self.timer.stop()
         self.home_button.setChecked(True)
         self.pages.setCurrentWidget(self.home_page)
-        self.header.output.hide()
-        self.header.outputinfo.hide()
         self.notification.hide()
         self.drop_zone.setFocus()
 
@@ -351,6 +383,9 @@ class Window(FramedWindow):
 
     def resizeEvent(self, event):
         super().resizeEvent(event)
+        level = density.choose(self.contentsRect().size(), self.editor.density)
+        if self.editor.density != level:
+            density.restyle(self, level)
         if self.drop_overlay.isVisible():
             self.fit_drop_highlight()
 
@@ -385,11 +420,11 @@ class Window(FramedWindow):
     def busy(self, task):
         self.task = task
         self.pages.setEnabled(not task)
-        self.navigation.setEnabled(not task)
+        self.editor.zoom_controls.setEnabled(not task)
+        self.home_button.setEnabled(not task)
         self.header.logo.setEnabled(not task)
         for tab in self.editor.tabs.values():
-            tab.setEnabled(self.path is not None)
-        self.header.divider.setVisible(bool(self.path or task))
+            tab.setEnabled(self.path is not None and not task)
         self.cancel.setVisible(bool(task))
         self.bar.setVisible(bool(task))
         self.dismiss.setVisible(not task)
@@ -398,7 +433,9 @@ class Window(FramedWindow):
             self.timer.stop()
             self.editor.player.pause()
             self.editor.seek_timer.stop()
-            self.editor.timeline.drag = self.editor.canvas.drag = None
+            self.editor.timeline_menu.hide()
+            self.editor.timeline.end_drag()
+            self.editor.canvas.drag = None
             self.editor.canvas.space = False
             self.started = time.monotonic()
             self.bar.setRange(0, 0)
@@ -452,12 +489,13 @@ class Window(FramedWindow):
                 self.render(path, command(job, self.path, self.devices.current), job.duration)
         dialog.deleteLater()
 
-    def place_preview_button(self):
-        if self.pages.currentWidget() is self.home_page:
-            self.header.layout().insertWidget(2, self.editor.proxy)
-        else:
-            self.editor.time_controls.layout().insertWidget(2, self.editor.proxy)
-        self.editor.proxy.show()
+    def page_changed(self):
+        editing = self.pages.currentWidget() is self.editor
+        if self.editor.density:
+            self.editor.zoom_controls.setVisible(editing)
+        output = editing and not self.export_panel.isHidden()
+        self.header.output.setVisible(output)
+        self.header.outputinfo.setVisible(output)
 
     def make_preview(self):
         if not self.path or self.task:
@@ -517,14 +555,17 @@ class Window(FramedWindow):
             self.header.filename.setText(self.path.name)
             self.header.filename.setToolTip(str(self.path))
             self.header.fileinfo.set_details((result.width, result.height), result.fps,
-                                             timecode(result.duration), display_size(result.size_mb))
+                                             result.timecode(result.duration), display_size(result.size_mb))
             self.header.fileinfo.show()
         if not error and task in ("Reading video", "Exporting"):
             self.saved_edits = self.settings.edit_state()
         self.busy(None)
         if self.path and not (error and self.pages.currentWidget() is self.home_page):
             self.pages.setCurrentWidget(self.editor)
-            self.editor.focus_workflow()
+            if task == "Reading video" and self.editor.power_user:
+                self.editor.timeline.setFocus()
+            else:
+                self.editor.focus_workflow()
         self.validate()
         if error:
             self.message(error, error != "Cancelled.")
@@ -553,6 +594,7 @@ class Window(FramedWindow):
         if self.updates and not self.updates.prepare_exit():
             event.ignore()
             return
+        self.devices.stopped.set()
         self.editor.stop_media()
         self.previews.cleanup()
         super().closeEvent(event)
@@ -561,7 +603,11 @@ class Window(FramedWindow):
         self.editor.bindings = bindings
         for action, shortcut in self.shortcuts.items():
             shortcut.setKeys(bindings.keys[action])
-        bindings.update_buttons(self)
+        self.editor.bound_buttons = bindings.update_buttons(self)
+        for name, tab in self.editor.tabs.items():
+            self.editor.bound_buttons["tab_" + name.lower()] = tab
+            if name in ("Crop", "Scale"):
+                self.editor.bound_buttons[name.lower()] = tab
 
     def device_changed(self):
         self.settings.set_device(self.devices.current)
@@ -572,4 +618,6 @@ class Window(FramedWindow):
         dialog = Preferences(self, self.devices, self.shortcuts_path, self.editor.bindings)
         if dialog.exec():
             self.apply_bindings(dialog.bindings)
+            if self.editor.power_user != dialog.power_user.isChecked():
+                self.set_power_user(dialog.power_user.isChecked())
         dialog.deleteLater()

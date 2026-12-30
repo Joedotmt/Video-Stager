@@ -1,14 +1,14 @@
 """Application settings, separate from the current video's compression options."""
 from collections import Counter
 
-from PySide6.QtCore import Qt, QUrl
+from PySide6.QtCore import QSettings, Qt, QUrl
 from PySide6.QtGui import QDesktopServices
-from PySide6.QtWidgets import (QDialog, QFrame, QHeaderView, QLabel, QPlainTextEdit,
-                               QTreeWidget, QTreeWidgetItem, QVBoxLayout)
+from PySide6.QtWidgets import (QCheckBox, QDialog, QFrame, QHeaderView, QLabel, QPlainTextEdit,
+                               QToolButton, QTreeWidget, QTreeWidgetItem, QVBoxLayout)
 
 from .devices import CODECS
 from .shortcuts import ACTIONS, DEFAULT_TEXT, Bindings, read_shortcuts, save_shortcuts
-from .widgets import ComboBox, button, row
+from .widgets import ComboBox, button, row, transport_icon
 
 
 class Preferences(QDialog):
@@ -22,6 +22,21 @@ class Preferences(QDialog):
         layout = QVBoxLayout(self)
         layout.setContentsMargins(14, 14, 14, 14)
         layout.setSpacing(10)
+
+        workspace = QFrame(objectName="panel")
+        controls = QVBoxLayout(workspace)
+        controls.setSpacing(4)
+        self.power_user = QCheckBox("Power user mode")
+        self.power_user.setStyleSheet("QCheckBox {font-weight:600; spacing:6px;}"
+                                      "QCheckBox::indicator {width:17px; height:17px;}")
+        self.power_user.setChecked(parent.editor.power_user)
+        self.power_user.setEnabled(not parent.task)
+        self.power_user.setCursor(Qt.PointingHandCursor)
+        controls.addWidget(self.power_user)
+        hint = QLabel("Keep the timeline and export settings visible in Crop and Scale.", objectName="muted")
+        hint.setIndent(23)
+        controls.addWidget(hint)
+        layout.addWidget(workspace)
 
         panel = QFrame(objectName="panel")
         render = QVBoxLayout(panel)
@@ -45,6 +60,7 @@ class Preferences(QDialog):
 
         self.open_file = button("Open shortcuts.txt", self.open_shortcuts, str(path))
         layout.addWidget(row(QLabel("Keyboard shortcuts", objectName="heading"), None,
+                             button("Restore defaults", self.restore_defaults),
                              button("Reload", self.reload, "Read shortcuts.txt again"),
                              self.open_file, name="head", margin=0))
         self.reference = QTreeWidget()
@@ -64,7 +80,15 @@ class Preferences(QDialog):
         save = button("Save", self.accept)
         save.setObjectName("primary")
         save.setDefault(True)
-        layout.addWidget(row(button("Restore default shortcuts", self.restore_defaults), None,
+        self.console = button("Open Console", parent.log_dialog.exec)
+        self.console.setIcon(transport_icon("M3 5l7 7-7 7-1.6-1.6L6.8 12 1.4 6.6z M11 17h10v2h-10z"))
+        checks = []
+        if parent.updates:
+            check = QToolButton()
+            check.setToolButtonStyle(Qt.ToolButtonTextOnly)
+            check.setDefaultAction(parent.updates.action)
+            checks.append(check)
+        layout.addWidget(row(self.console, *checks, None,
                              button("Cancel", self.reject), save, name="actions", margin=0))
         self.reload()
 
@@ -179,6 +203,12 @@ class Preferences(QDialog):
                 if not self.invalid_shortcuts or disk != self.original:
                     self.bindings = Bindings(disk)
             self.devices.choose(self.device.currentData())
+            if self.power_user.isChecked() != self.parent().editor.power_user:
+                config = self.parent().config
+                config.setValue("workspace/powerUser", self.power_user.isChecked())
+                config.sync()
+                if config.status() != QSettings.NoError:
+                    raise OSError("Could not save Power user mode in settings.ini.")
         except (OSError, ValueError) as exc:
             self.warn(str(exc))
             return

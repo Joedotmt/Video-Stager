@@ -208,10 +208,10 @@ class RenderDevices(QObject):
     changed = Signal()
     finished = Signal(list, str)
 
-    def __init__(self, config_dir):
+    def __init__(self, config):
         super().__init__()
-        self.config = QSettings(str(config_dir / "settings.ini"), QSettings.IniFormat)
-        self.selected = self.config.value("render/device", "", str)
+        self.config = config
+        self.selected = config.value("render/device", "", str)
         self.available = {}
         self.tested = []
         self.scanning = False

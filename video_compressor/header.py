@@ -1,5 +1,5 @@
 """Shared Qt window frame with an integrated workspace header."""
-from PySide6.QtCore import QEvent, QPointF, QRectF, QSize, Qt
+from PySide6.QtCore import QEvent, QPointF, QRect, QRectF, QSize, Qt
 from PySide6.QtGui import QColor, QIcon, QPainter, QPen, QPixmap, QRegion
 from PySide6.QtWidgets import (QApplication, QFrame, QHBoxLayout, QLabel,
                                QMainWindow, QPushButton, QSizePolicy, QVBoxLayout, QWidget)
@@ -59,8 +59,9 @@ def window_icon(action):
 
 
 class HeaderBar(QFrame):
-    def __init__(self, window, menu, cancel):
+    def __init__(self, window, cancel):
         super().__init__(window, objectName="header")
+        self.setFocusPolicy(Qt.ClickFocus)
         self.press = None
         self.drag_offset = None
         self.filename = ElidedLabel(Qt.ElideMiddle)
@@ -98,39 +99,38 @@ class HeaderBar(QFrame):
         source.addWidget(self.logo)
         source.addLayout(details, 1)
         right = QHBoxLayout()
-        right.setContentsMargins(0, 4, 0, 4)
-        right.setSpacing(4)
+        right.setContentsMargins(0, 0, 0, 0)
+        right.setSpacing(0)
         right.addWidget(cancel)
         self.update_button = QPushButton("Update…")
         self.update_button.hide()
         right.addWidget(self.update_button)
-        right.addSpacing(4)
-        right.addWidget(menu)
-        self.divider = QFrame(objectName="divider")
-        self.divider.setFixedSize(1, 20)
-        right.addSpacing(4)
-        right.addWidget(self.divider)
-        right.addSpacing(4)
+        right.addSpacing(8)
         self.minimize = self.control("Minimize", window.showMinimized)
         self.maximize = self.control("Maximize", self.toggle_maximized)
         self.close_button = self.control("Close", window.close)
+        self.close_button.setStyleSheet("border-top-right-radius:9px")
         for control in (self.minimize, self.maximize, self.close_button):
             right.addWidget(control)
         window.installEventFilter(self)
 
         layout = QHBoxLayout(self)
-        layout.setContentsMargins(7, 0, 8, 0)
+        layout.setContentsMargins(7, 0, 0, 0)
         layout.setSpacing(12)
-        layout.addLayout(source, 1)
-        layout.addLayout(output_details, 1)
-        layout.addLayout(right)
+        end = QHBoxLayout()
+        end.setSpacing(12)
+        end.addLayout(output_details, 1)
+        end.addLayout(right)
+        layout.addLayout(source, 4)
+        layout.addLayout(end, 6)
 
     @staticmethod
     def control(action, callback):
         widget = button("", callback, action)
-        widget.setObjectName("windowControl")
+        widget.setObjectName("closeCaption" if action == "Close" else "caption")
         widget.setAccessibleName(action)
-        widget.setFixedSize(30, 26)
+        widget.setFixedWidth(46)
+        widget.setSizePolicy(QSizePolicy.Fixed, QSizePolicy.Expanding)
         widget.setIcon(window_icon(action))
         return widget
 
@@ -147,6 +147,7 @@ class HeaderBar(QFrame):
             self.maximize.setAccessibleName(action)
             self.maximize.setToolTip(action)
             self.maximize.setIcon(window_icon(action))
+            self.close_button.setStyleSheet("" if obj.isMaximized() or obj.isFullScreen() else "border-top-right-radius:9px")
         return False
 
     def mousePressEvent(self, event):
@@ -208,7 +209,14 @@ class FramedWindow(QMainWindow):
         n = self.RESIZE_INSIDE
         self.interior = self.contentsRect().adjusted(n, n, -n, -n)
         self.rim.setGeometry(self.rect())
-        self.rim.setMask(QRegion(self.rect()).subtracted(QRegion(self.interior)))
+        mask = QRegion(self.rect()).subtracted(QRegion(self.interior))
+        if hasattr(self, "header"):
+            # Keep the entire caption clickable. The outer shadow still resizes.
+            area = self.contentsRect()
+            width = self.header.minimize.width() * 3
+            caption = QRect(area.right() + 1 - width, area.top(), width, self.header.height())
+            mask -= QRegion(caption)
+        self.rim.setMask(mask)
         self.rim.raise_()
         self.rim.show()
 

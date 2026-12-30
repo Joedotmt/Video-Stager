@@ -10,7 +10,7 @@ ACTIONS = {
     "mark_in": ("Set In at playhead", "I | Q"),
     "mark_out": ("Set Out at playhead", "O | W"),
     "split": ("Split at playhead", "S"),
-    "delete": ("Delete selected segment", "Del"),
+    "delete": ("Delete selected segment", "Del | X"),
     "play": ("Play or pause · hold and drag to pan", "Space"),
     "previous": ("Previous frame", ","),
     "next": ("Next frame", "."),
@@ -45,7 +45,10 @@ def shortcut_template(overrides):
 
 
 DEFAULT_TEXT = shortcut_template({})
-PREVIOUS_DEFAULTS = shortcut_template({"mark_in": "I", "mark_out": "O", "split": "B", "scale": "S"})
+PREVIOUS_DEFAULTS = (
+    shortcut_template({"delete": "Del"}),
+    shortcut_template({"delete": "Del", "mark_in": "I", "mark_out": "O", "split": "B", "scale": "S"}),
+)
 
 
 class Bindings:
@@ -61,6 +64,10 @@ class Bindings:
             if key in values:
                 raise ValueError(f"Line {number} repeats {key}. Use | for alternatives.")
             values[key] = value.strip()
+        # A partial shortcuts file may already use X for another action.
+        if "delete" not in values and any(key.strip().upper() == "X"
+                                          for value in values.values() for key in value.split("|")):
+            values["delete"] = "Del"
         self.keys = {}
         self.actions = {}
         for action, (_, default) in ACTIONS.items():
@@ -89,12 +96,15 @@ class Bindings:
         return self.actions.get(code)
 
     def update_buttons(self, window):
+        buttons = {}
         for btn in window.findChildren(QPushButton):
             action = btn.property("binding")
             if action:
+                buttons[action] = btn
                 label = self.label(action)
                 suffix = f" ({label})" if label else ""
                 btn.setToolTip(ACTIONS[action][0] + suffix)
+        return buttons
 
 
 def read_shortcuts(path):
@@ -104,7 +114,7 @@ def read_shortcuts(path):
         return DEFAULT_TEXT
     # Older installs saved all the defaults when opening the reference file.
     # Only migrate an exact copy, never a user's edited bindings.
-    if text == PREVIOUS_DEFAULTS:
+    if text in PREVIOUS_DEFAULTS:
         save_shortcuts(path, DEFAULT_TEXT)
         return DEFAULT_TEXT
     return text

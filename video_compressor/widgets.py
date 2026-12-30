@@ -3,7 +3,59 @@ from PySide6.QtCore import QPointF, Qt
 from PySide6.QtGui import QColor, QFontDatabase, QIcon, QPainter, QPalette, QPen, QPixmap, QPolygonF
 from PySide6.QtSvg import QSvgRenderer
 from PySide6.QtWidgets import (QApplication, QComboBox, QFrame, QHBoxLayout, QLabel,
-                               QLineEdit, QListView, QPushButton, QSizePolicy)
+                               QLineEdit, QListView, QPushButton, QSizePolicy, QSlider, QStyle)
+
+
+class VolumeSlider(QSlider):
+    """Make the entire track a drag target, including above and below the thumb."""
+    def __init__(self):
+        super().__init__(Qt.Horizontal)
+        self.setRange(0, 100)
+        self.setValue(100)
+        self.setFixedWidth(148)
+        self.setSizePolicy(QSizePolicy.Fixed, QSizePolicy.Expanding)
+        self.setAccessibleName("Preview volume")
+        self.setCursor(Qt.PointingHandCursor)
+        self.setAttribute(Qt.WA_Hover)
+
+    def thumb(self):
+        return 9 + QStyle.sliderPositionFromValue(0, 100, self.value(), self.width() - 21)
+
+    def place(self, event):
+        x = round(event.position().x() - self.offset)
+        self.setSliderPosition(QStyle.sliderValueFromPosition(0, 100, x - 9, self.width() - 21))
+
+    def mousePressEvent(self, event):
+        if event.button() == Qt.LeftButton:
+            dx = event.position().x() - self.thumb()
+            self.offset = dx if abs(dx) <= 7 else 0
+            self.setSliderDown(True)
+            self.place(event)
+            self.update()
+
+    def mouseMoveEvent(self, event):
+        if self.isSliderDown():
+            self.place(event)
+
+    def mouseReleaseEvent(self, event):
+        if event.button() == Qt.LeftButton and self.isSliderDown():
+            self.place(event)
+            self.setSliderDown(False)
+            self.update()
+
+    def paintEvent(self, event):
+        active = self.underMouse() or self.isSliderDown() or self.hasFocus()
+        x, y = self.thumb(), self.height() / 2
+        with QPainter(self) as p:
+            p.setRenderHint(QPainter.Antialiasing)
+            p.setPen(QPen(QColor("#5a5a5a"), 4, Qt.SolidLine, Qt.RoundCap))
+            p.drawLine(QPointF(9, y), QPointF(self.width() - 12, y))
+            p.setPen(QPen(QColor("#85a7ff" if active else "#628aff"), 4, Qt.SolidLine, Qt.RoundCap))
+            p.drawLine(QPointF(9, y), QPointF(x, y))
+            p.setPen(Qt.NoPen)
+            p.setBrush(QColor("#ffffff" if active else "#dadada"))
+            r = 7 if active else 6
+            p.drawEllipse(QPointF(x, y), r, r)
 
 
 class ComboBox(QComboBox):
@@ -64,6 +116,7 @@ def field(name, width=92):
 
 def row(*items, name="bar", margin=6, spacing=6):
     frame = QFrame(objectName=name)
+    frame.setFocusPolicy(Qt.ClickFocus)
     layout = QHBoxLayout(frame)
     layout.setContentsMargins(margin + 3, margin, margin + 3, margin)
     layout.setSpacing(spacing)
@@ -111,6 +164,12 @@ def apply_theme(app: QApplication):
         QFrame#header {border-bottom:1px solid #111;}
         QFrame#notification {background:#292929; border-bottom:1px solid #111;}
         QFrame#divider {background:#444;}
+        QFrame#inspector, QFrame#removedSegment {
+            background:#252525; border:2px solid #86acff; border-radius:5px;
+        }
+        QFrame#removedSegment {border-color:#f58d95;}
+        QLabel#segmentName {font-weight:600; color:#bcd2ff;}
+        QFrame#trimBar QLineEdit {background:#191919;}
         QToolButton#advanced {color:#f2f2f2; font-weight:600; border:1px solid transparent;
                               border-radius:3px; padding:3px; text-align:left;}
         QToolButton#advanced:hover {background:#333;}
@@ -123,6 +182,14 @@ def apply_theme(app: QApplication):
         QPushButton#windowControl:hover {background:#444;}
         QPushButton#windowControl:pressed {background:#323232;}
         QPushButton#windowControl:focus {border-color:#5681ff;}
+        QPushButton#caption, QPushButton#closeCaption {
+            background:transparent; border:0; border-radius:0; padding:0;
+        }
+        QPushButton#caption:hover {background:#444;}
+        QPushButton#caption:pressed {background:#505050;}
+        QPushButton#closeCaption:hover {background:#c42b36;}
+        QPushButton#closeCaption:pressed {background:#9e252e;}
+        QPushButton#caption:focus, QPushButton#closeCaption:focus {border-bottom:2px solid #5681ff;}
         QPushButton, QLineEdit, QComboBox {background:#393939; border:1px solid #444;
                       border-radius:3px; min-height:20px; padding:2px 9px;}
         QPushButton:hover {background:#444;}
@@ -132,8 +199,14 @@ def apply_theme(app: QApplication):
         QLineEdit, QComboBox {background:#2c2c2c; padding:2px 6px;}
         QLineEdit:hover, QComboBox:hover {border-color:#6d6d6d;}
         QPushButton:focus, QLineEdit:focus, QComboBox:focus {border-color:#5681ff;}
-        QPushButton#appMenu {padding:2px 6px;}
-        QPushButton#appMenu::menu-indicator {image:none; width:0;}
+        QPushButton#settingsCog {background:transparent; border-color:transparent; padding:0;}
+        QPushButton#settingsCog:hover {background:#393939; border-color:#444;}
+        QPushButton#settingsCog:focus {border-color:#5681ff;}
+        QFrame#volume {background:#303030; border:1px solid #444; border-radius:4px;}
+        QFrame#volume:hover {border-color:#666;}
+        QFrame#volume QPushButton#mute {background:transparent; border:none; padding:0;}
+        QFrame#volume QPushButton#mute:hover {background:#444;}
+        QFrame#volume QPushButton#mute:focus {border:1px solid #5681ff;}
         QFrame#tracks {background:#1b1b1b; border:none;}
         QFrame#trimBar, QFrame#playback {border:none;}
         QFrame#trimBar QPushButton {padding:2px 6px;}
@@ -141,6 +214,10 @@ def apply_theme(app: QApplication):
                           border-bottom-left-radius:9px; border-bottom-right-radius:9px;}
         QPushButton#workflow {padding:5px 10px;}
         QPushButton#workflow:checked {background:#2c2c2c; border-color:#5681ff; color:#fff;}
+        QPushButton:pressed, QPushButton#workflow:pressed, QPushButton#settingsCog:pressed,
+        QFrame#volume QPushButton#mute:pressed, QPushButton#primary:enabled:pressed {
+            background:#385898; border-color:#86acff; color:#fff;
+        }
         QSlider#scrubber {margin:0 12px;}
         ComboBox {background:#323232; padding:2px 6px 2px 8px; border-radius:4px;}
         ComboBox::drop-down {width:24px; border:none;}
@@ -157,5 +234,9 @@ def apply_theme(app: QApplication):
         QMenu {background:#292929; border:1px solid #525252; padding:3px;}
         QMenu::item {padding:6px 24px 6px 10px; border-radius:3px;}
         QMenu::item:selected {background:#3e517c; color:#fff;}
+        QMenu::separator {height:1px; background:#494949; margin:3px 6px;}
+        QMenu#timelineMenu {border-radius:6px;}
+        QMenu#timelineMenu::item {padding:4px 10px;}
+        QMenu#timelineMenu::separator {margin:2px 6px;}
         QToolTip {color:#f2f2f2; background:#2c2c2c; border:1px solid #555;}
     """)

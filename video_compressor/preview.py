@@ -38,6 +38,7 @@ class Canvas(QWidget):
         self.motion = ViewMotion(self, QEasingCurve.OutExpo)
         self.motion.changed.connect(self.interpolate_view)
         self.message = ""
+        self.density = 0
 
     def set_panels(self, top, bottom):
         self.top_panel, self.bottom_panel = top, bottom
@@ -51,11 +52,12 @@ class Canvas(QWidget):
     def position_panels(self):
         if self.top_panel is None:
             return
-        self.top_inset = self.top_panel.sizeHint().height()
+        self.top_inset = 0 if self.density else self.top_panel.sizeHint().height()
         self.bottom_panel.layout().activate()
         self.bottom_inset = max(self.bottom_panel.minimumSizeHint().height(),
                                 min(self.bottom_panel.sizeHint().height(), self.height() - self.top_inset - 190))
-        self.top_panel.setGeometry(0, 0, self.width(), self.top_inset)
+        if not self.density:
+            self.top_panel.setGeometry(0, 0, self.width(), self.top_inset)
         self.bottom_panel.setGeometry(0, self.height() - self.bottom_inset, self.width(), self.bottom_inset)
         self.panels_moved.emit()
 
@@ -96,7 +98,7 @@ class Canvas(QWidget):
         self.auto_fit(animate)
 
     def view_height(self):
-        padding = 112 if self.strip else 40
+        padding = 112 + self.density * 10 if self.strip else 40
         return max(1, self.height() - self.top_inset - self.bottom_inset - padding)
 
     def auto_fit(self, animate=False):
@@ -156,8 +158,10 @@ class Canvas(QWidget):
         if self.model and self.strip:
             rect = self.crop_rect()
             hint = self.strip.sizeHint()
-            self.strip.resize(min(hint.width(), self.width() - 12), hint.height())
-            self.strip.move(int(clamp(rect.left(), 6, max(6, self.width() - self.strip.width() - 6))),
+            room = self.width() - self.right_inset
+            self.strip.resize(min(hint.width(), room - 12), hint.height())
+            left = rect.center().x() - self.strip.width() / 2 if self.density or self.right_inset else rect.left()
+            self.strip.move(int(clamp(left, 6, max(6, room - self.strip.width() - 6))),
                             int(clamp(rect.top() - self.strip.height() - 10, self.top_inset + 4,
                                       self.height() - self.bottom_inset - self.strip.height() - 4)))
         self.update_video()
@@ -255,8 +259,9 @@ class Canvas(QWidget):
                         p.drawLine(QPointF(box.left(), y), QPointF(box.right(), y))
                     p.setPen(QColor("#232323"))
                     p.setBrush(Qt.white)
+                    r = 4 + self.density
                     for _, point in self.handles():
-                        p.drawRect(QRectF(point.x() - 4, point.y() - 4, 8, 8))
+                        p.drawRect(QRectF(point.x() - r, point.y() - r, r * 2, r * 2))
             if self.message:
                 p.setPen(Qt.white)
                 p.drawText(self.rect().adjusted(20, self.top_inset, -20 - self.right_inset, -self.bottom_inset),
@@ -267,9 +272,16 @@ class Canvas(QWidget):
             return "pan"
         if self.selected:
             for edge, pos in self.handles():
-                if max(abs(point.x() - pos.x()), abs(point.y() - pos.y())) <= 8:
+                if max(abs(point.x() - pos.x()), abs(point.y() - pos.y())) <= 8 + self.density * 2:
                     return edge
         return "move" if self.crop_rect().contains(point) else None
+
+    def mouseDoubleClickEvent(self, event):
+        if event.button() == Qt.LeftButton and self.model and self.hit(event.position()) in ("pan", "move"):
+            self.drag = None
+            self.fit()
+        else:
+            self.mousePressEvent(event)
 
     def mousePressEvent(self, event):
         if event.button() not in (Qt.LeftButton, Qt.MiddleButton, Qt.RightButton):

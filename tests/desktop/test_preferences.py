@@ -31,12 +31,15 @@ class ShortcutTests(unittest.TestCase):
                 Bindings(text)
 
     def test_only_unchanged_previous_defaults_are_migrated(self):
-        previous = {"mark_in": "I", "mark_out": "O", "split": "B", "scale": "S"}
+        previous = {"mark_in": "I", "mark_out": "O", "split": "B", "scale": "S", "delete": "Del"}
         old = DEFAULT_TEXT
         for key, value in previous.items():
             old = old.replace(f"{key} = {ACTIONS[key][1]}\n", f"{key} = {value}\n")
         with TemporaryDirectory() as folder:
             path = Path(folder) / "shortcuts.txt"
+            path.write_text(DEFAULT_TEXT.replace("Del | X", "Del"))
+            self.assertEqual(read_shortcuts(path), DEFAULT_TEXT)
+            self.assertEqual(path.read_text(), DEFAULT_TEXT)
             path.write_text(old)
             self.assertEqual(read_shortcuts(path), DEFAULT_TEXT)
             self.assertEqual(path.read_text(), DEFAULT_TEXT)
@@ -44,6 +47,11 @@ class ShortcutTests(unittest.TestCase):
             path.write_text(custom)
             self.assertEqual(read_shortcuts(path), custom)
             self.assertEqual(path.read_text(), custom)
+
+    def test_delete_alias_respects_existing_assignments(self):
+        self.assertEqual([key.toString() for key in Bindings().keys["delete"]], ["Del", "X"])
+        self.assertEqual(Bindings("split = x").label("delete"), "Del")
+        self.assertEqual(Bindings("delete = K").label("delete"), "K")
 
 
 class GPUCommands(unittest.TestCase):

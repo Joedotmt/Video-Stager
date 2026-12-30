@@ -11,9 +11,10 @@ from unittest.mock import Mock, patch
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
 from PySide6.QtCore import QLockFile, QProcess
-from PySide6.QtWidgets import QApplication, QMessageBox
+from PySide6.QtWidgets import QApplication, QMessageBox, QToolButton
 
 from video_compressor import encoder, updates
+from video_compressor.preferences import Preferences
 from video_compressor.window import Window
 
 
@@ -128,13 +129,17 @@ class UpdateUITests(unittest.TestCase):
 
     def test_automatic_check_is_silent_and_manual_check_reports_results(self):
         c = self.controller
+        w = self.window
+        w.devices.finished.emit([], "")
+        dialog = Preferences(w, w.devices, w.shortcuts_path, w.editor.bindings)
+        check = next(b for b in dialog.findChildren(QToolButton) if b.defaultAction() is c.action)
         with patch.object(c.worker, "start") as start, patch.object(QMessageBox, "information") as notify:
             c.check()
             start.assert_called_once_with(sys.executable, ["--download-update"])
             self.assertFalse(c.action.isEnabled())
             c._finished(1, QProcess.NormalExit)
             notify.assert_not_called()
-            c.action.trigger()
+            check.click()
             c._finished(0, QProcess.NormalExit)
             self.assertIn("3.1.0 is up to date", notify.call_args.args[-1])
             c.action.trigger()

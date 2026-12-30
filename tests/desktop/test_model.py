@@ -1,4 +1,5 @@
 import unittest
+from dataclasses import replace
 from itertools import product
 
 from video_compressor.model import AudioTrack, Crop, Cuts, Geometry, PreviewFrames, Source, Segment, parse_time, timecode
@@ -12,6 +13,15 @@ class MarkTests(unittest.TestCase):
     def marks(self, *points):
         for p in points:
             self.cuts.mark(abs(p), p > 0)
+
+    def test_split_at_an_edge_or_in_a_gap_is_a_no_op(self):
+        self.assertFalse(self.cuts.split(0))
+        self.assertFalse(self.cuts.split(100))
+        self.marks(10, -20, 40, -60)
+        for frame in (0, 10, 20, 30, 40, 60, 100):
+            self.assertFalse(self.cuts.split(frame))
+        self.assertEqual(self.cuts.kept(), [(10, 20), (40, 60)])
+        self.assertTrue(self.cuts.split(15))
 
     def test_preview_maps_gaps_splits_and_partial_last_frame(self):
         source = Source(160, 120, 25, 3.99, 1, (), "h264")
@@ -112,6 +122,10 @@ class GeometryTests(unittest.TestCase):
             self.assertEqual(s.index(s.seconds(i)), i)
         self.assertEqual(parse_time("01:02:03.456"), 3723.456)
         self.assertEqual(timecode(59.9999), "00:01:00.000")
+        self.assertEqual(s.timecode(2.5), "00:02.500")
+        self.assertEqual(replace(s, duration=3600).timecode(2.5), "00:00:02.500")
+        self.assertEqual(s.timecode(3601), "01:00:01.000")
+        self.assertEqual(parse_time("02:03.456"), 123.456)
         for text in ["1:60", "-1", "1:2:3:4", "1e5"]:
             with self.assertRaises(ValueError):
                 parse_time(text)

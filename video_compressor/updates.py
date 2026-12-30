@@ -4,6 +4,7 @@ from pathlib import Path
 import sys
 
 from PySide6.QtCore import QLockFile, QObject, QProcess, QStandardPaths, QTimer, Qt
+from PySide6.QtGui import QAction
 from PySide6.QtWidgets import QApplication, QMessageBox
 
 from . import PACKAGE_ID
@@ -89,7 +90,8 @@ class UpdateController(QObject):
         self.instance.setStaleLockTime(0)
         self.instance.tryLock(0)
 
-        self.action = window.menu_button.menu().addAction("Check for Updates…", lambda: self.check(manual=True))
+        self.action = QAction("Check for Updates…", self)
+        self.action.triggered.connect(lambda: self.check(manual=True))
         window.header.update_button.clicked.connect(self.offer_restart)
         self.worker = QProcess(self)
         self.worker.finished.connect(self._finished)
@@ -152,7 +154,7 @@ class UpdateController(QObject):
         if window.task or window.runner.busy or window.closing:
             message = "Finish processing the video before restarting."
         elif window.has_unexported_changes():
-            message = "Export your changes or return to Home to discard them before restarting."
+            message = "Export your changes before restarting. Going Home keeps your edits open."
         elif self._another_instance():
             message = "Close other copies of Video Stager before updating."
         elif image and (not Path(image).is_file() or not os.access(Path(image).parent, os.W_OK)):
